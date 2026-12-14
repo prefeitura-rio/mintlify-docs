@@ -1,6 +1,6 @@
 ---
-title: "O que mudou de verdade"
-description: "Melhorias, correções fiscais, diferenças deliberadas, pendências e cobertura de paridade."
+title: "O que mudou"
+description: "Melhorias para quem usa, correções que alteram valor fiscal (reproduzidas por padrão), diferenças deliberadas e o que ainda não foi portado. Inclui a cobertura de paridade."
 ---
 
 A regra de ouro (`AGENTS.md` §1, ADR `2026-11-09-paridade-e-correcoes`): defeito do legado que **altera valor fiscal** (imposto, guia, crédito, pendência, classificação, prazo) é reproduzido por padrão, e a correção fica atrás de uma opção desligada, à espera de aprovação de uma pessoa. Defeito que **não altera valor fiscal** (falha, lentidão, segurança, acessibilidade, UX, mensagem) é corrigido direto. O catálogo tem 380 correções (`docs/modernizacao/correcoes/`): 58 fiscais, todas aguardando aprovação, e 322 não fiscais, todas corrigidas.
@@ -382,3 +382,9 @@ Parcial ou mudou: `doc.aspx` parcial (sem rota `/documento`); XML da nota nacion
 - Não fiscais corrigidos direto: C-187, C-188, C-189, C-190, C-191, C-192, C-193, C-195, C-196, C-261, C-315, C-319, C-329, C-NOTA-455, C-NOTA-547-1 a 5, C-NOTA-681-1 e 2, C-NOTA-693, C-NOTA-733, C-NOTA-813, C-NOTA-882, C-NOTA-885, C-NOTA-1178.
 - Opções de leitura (não fiscais): C-NOTA-1357 e C-NOTA-1387 (`origemDebito=true`) só para "Detalhar Origem" e para listas por papel.
 - Desenho: resumo `MVT_*` vira tabela mantida pelo worker; relatórios usam fonte "viva" ou "resumo" com o carimbo `atualizadoEm` (spec 7).
+
+## Ver também
+
+- [Resumo](/nota-carioca-v2/legado-para-v2/resumo): tabela do que mudou
+- [Mapa por domínio](/nota-carioca-v2/legado-para-v2/mapa-por-dominio): status por jornada
+- [Lacunas](/nota-carioca-v2/legado-para-v2/lacunas): o que ainda falta

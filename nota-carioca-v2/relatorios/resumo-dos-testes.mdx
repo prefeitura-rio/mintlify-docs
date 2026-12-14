@@ -1,0 +1,56 @@
+---
+title: "Resumo dos testes"
+description: "Uma tabela por frente de teste da v2 (UX e estresse) e o antes e depois da main de 10/12. Os números são locais e valem para comparar, não como medida de produção."
+---
+
+O Nota Carioca v2 foi testado em ambiente local, com dados sintéticos. Esta página junta o resultado de cada frente e aponta o relatório completo. O relatório de segurança é restrito e não está publicado aqui.
+
+## Frentes de teste
+
+| Frente | Data | Resultado | Relatório |
+|---|---|---|---|
+| UX | 13/12/2026 | Os fluxos testados concluíram. 2 achados de severidade média, o resto baixa; nenhum bloqueia o uso. | [Teste de UX](/nota-carioca-v2/relatorios/teste-de-ux) |
+| Estresse | 13/12/2026 | Teste parcial. Um defeito provável: a API trava com exportações assíncronas simultâneas. | [Teste de estresse](/nota-carioca-v2/relatorios/teste-de-estresse) |
+| Segurança | 13/12/2026 | Relatório restrito, sem resumo público. | Não publicado |
+
+## UX
+
+- O teclado funciona do começo ao fim, o foco é visível e os diálogos prendem o foco e fecham com Esc.
+- Em 375 px, 768 px e zoom de 200% e 400% não houve estouro de largura (22 telas dos 4 perfis).
+- Concluíram: emitir, cancelar, denunciar (sem anexo), enviar mensagem, exportar CSV e verificar autenticidade.
+- Carga das telas entre 0,6 e 1,6 s; um único pico de 4,2 s, em carga fria, que não se repetiu.
+- Não testado: leitor de tela, Firefox e Safari, anexo gravado na denúncia e ações do fiscal que gravam.
+- Versão testada: binários de 04/12, não a main de 10/12.
+
+Telas e achados: [Guia visual das jornadas](/nota-carioca-v2/relatorios/guia-visual-das-jornadas).
+
+## Estresse
+
+- Defeito principal: com 25 pedidos simultâneos de exportação assíncrona, a API travou (150 de 150 pedidos estouraram 20 s). O dump de goroutines sugere impasse no pool de conexões; é hipótese, sem causa provada no código.
+- Emissão de NFS-e sem duplicata em mais de 5.000 reenvios com a mesma chave.
+- Fila do worker: 1.000 tarefas enfileiradas e todas concluídas, sem tarefa perdida.
+- Ambiente: VM Docker com 2 vCPU e 2 GB. O número local não vale como produção.
+
+## Antes e depois da main de 10/12
+
+Mesmo teste, em dois códigos: `ca49e3b2` (26/11) e a main `206b127f` (10/12). O banco do segundo teste foi refeito do zero; parte da melhoria pode vir disso e não só do código. Os dois efeitos não foram separados.
+
+| Cenário | Antes (26/11) | Depois (10/12) |
+|---|---|---|
+| Exportação assíncrona simultânea | Travou com 25 em paralelo; até 16, tudo 202. | Continua travando, e mais cedo: 8 em paralelo funcionou; 12 e 16 travaram; 25 travou. |
+| Listagem, 5 usuários | p95 89 ms | p95 41 ms |
+| Listagem, 25 usuários | p95 574 ms (mediana de 3 rodadas) | p95 188 ms |
+| Listagem, 50 usuários | p95 1.243 ms | p95 371 ms |
+| Emissão REST, 100 usuários | p95 639 ms (mediana de 3 rodadas) | p95 219 ms (uma rodada) |
+| Idempotência | 0 duplicatas em mais de 5.000 reenvios | 0 duplicatas |
+| Fila de 1.000 exportações | Tudo concluído em cerca de 185 s | Tudo concluído em cerca de 35 s, sem execução repetida |
+| SOAP `GerarNfse` | Não testado | Testado: cerca de 55 req/s por inscrição, gargalo na numeração |
+
+Leitura: listagem e fila melhoraram bastante; a emissão REST é igual ou melhor; a trava das exportações continua. O limite exato da trava não é firme: foram testados 8, 12, 16 e 25 em paralelo, uma vez cada.
+
+O SOAP foi testado só com certificado de teste, sem assinatura de RPS e sem lote real. Detalhes e limites em [Teste de estresse](/nota-carioca-v2/relatorios/teste-de-estresse).
+
+## Ver também
+
+- [Resumo do legado e da v2](/nota-carioca-v2/legado-para-v2/resumo)
+- [Mapa por domínio](/nota-carioca-v2/legado-para-v2/mapa-por-dominio#emissao-nfse): emissão e exportação no legado e na v2

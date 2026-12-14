@@ -1,6 +1,6 @@
 ---
-title: "Resumo do legado e da v2"
-description: "O que mudou em uma tabela, tamanho da entrega e como ler."
+title: "Resumo"
+description: "O que mudou entre o Nota Carioca em produção (VB.NET, WebForms, Oracle) e a v2 (Go, Next.js, PostgreSQL), em uma tabela. Traz o tamanho da entrega e como ler o restante do de-para."
 ---
 
 **O legado.** O Nota Carioca em produção é um sistema VB.NET 4.7.2 com ASP.NET WebForms e serviços ASMX/SOAP, sobre Oracle 19c, com regras de negócio espalhadas em telas, classes Active Record e objetos PL/SQL. O repositório tem 415 telas `.aspx`, 198 controles `.ascx` e 11 serviços `.asmx` (`NFSE.WEB`); o Oracle tem 889 tabelas, 901 programas PL/SQL, 373 triggers e 100 jobs do scheduler (contagem das linhas dos CSV de `docs/modernizacao/legado/oracle/inventario/`). O mapa do legado está em `docs/modernizacao/legado/inventario-legado.md` (domínios D1 a D25).
@@ -26,3 +26,9 @@ description: "O que mudou em uma tabela, tamanho da entrega e como ler."
 **Tamanho da entrega (main de 10/12/2026, commit `206b127f`).** 23 especificações de paridade com 1.718 regras e 2.163 casos; 505 entregas registradas; 1.594 regras (92%) têm teste que as cita; 380 correções catalogadas; 686 ADRs. Frontend com 360 `page.tsx`: 320 nos grupos de perfil (contribuinte 85, fiscal 175, tomador 30, público 30, dos quais 20 em `(publico)`, 9 em `(publico-404)` e 1 em `(publico-sem-aguarde)`), 38 em `@sessao` (rotas paralelas da sessão) e 2 avulsas (`acesso`, `design-system`); rotas dinâmicas incluídas. A contagem de telas do legado não é comparável: ela conta `.aspx` por pasta (contribuinte 81, tomador 15, siga 186, Mobile 44, senhaweb 14).
 
 **Como ler este documento.** A seção 2 diz o que mudou de verdade. A seção 3 faz o de-para: mapa por domínio e passo a passo das jornadas principais. A seção 4 lista lacunas. A seção 5 diz o que foi lido, inferido e não verificado. Status usados: **portado** (equivalente, com teste), **parcial** (parte das regras ou telas), **não portado**, **melhorado** (v2 faz mais ou melhor, sem alterar valor fiscal) e **mudou** (diferença deliberada).
+
+## Ver também
+
+- [O que mudou](/nota-carioca-v2/legado-para-v2/o-que-mudou): o que mudou de verdade, em detalhe
+- [Mapa por domínio](/nota-carioca-v2/legado-para-v2/mapa-por-dominio): onde cada regra do legado foi parar
+- [Resumo dos testes](/nota-carioca-v2/relatorios/resumo-dos-testes): como a v2 se saiu nos testes

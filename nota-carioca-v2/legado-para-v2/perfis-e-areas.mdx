@@ -1,6 +1,6 @@
 ---
 title: "Perfis e áreas"
-description: "De-para dos perfis e áreas do legado na v2."
+description: "Como cada perfil do legado (público, contribuinte, tomador, fiscal) corresponde a um grupo de rotas da v2. Mostra a diferença de contagem de telas entre os dois sistemas."
 ---
 
 No legado cada perfil tem uma pasta de telas e um conjunto de rotinas `Rid` (`NFSE.DBL/Secure/Rotinas.vb`: `CriarRotinasPublicas` linha 397, `CriarRotinasContribuinte` 430, `CriarRotinasTomador` 533, `CriarRotinasPrefeitura` 572). Na v2 cada perfil é um grupo de rotas do Next.js, e o menu é o mesmo catálogo de rotinas, na ordem do legado, filtrado pelo que a API permite (`menu-das-areas.ts`).
@@ -15,3 +15,8 @@ No legado cada perfil tem uma pasta de telas e um conjunto de rotinas `Rid` (`NF
 | Sistemas externos | `WSNacional/nfse.asmx` (ABRASF) e 10 ASMX em `NFSE.WEB/intranet` | `backend/internal/soap` e rotas `rotas_soap.go` | Contrato mantido |
 
 Fonte: contagem de arquivos do clone do legado e de `page.tsx` da `main` da v2 (10/12/2026). Não houve execução de nenhuma das duas.
+
+## Ver também
+
+- [Mapa por domínio](/nota-carioca-v2/legado-para-v2/mapa-por-dominio): jornadas de cada perfil
+- [Guia visual das jornadas](/nota-carioca-v2/relatorios/guia-visual-das-jornadas): telas por perfil

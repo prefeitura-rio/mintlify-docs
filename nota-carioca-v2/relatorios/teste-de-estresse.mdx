@@ -1,6 +1,6 @@
 ---
-title: "Teste de estresse local, 13/12/2026"
-description: "Resultado do teste de estresse local da v2, por degrau de carga."
+title: "Teste de estresse"
+description: "Teste de estresse local de 13/12/2026, com o reteste na main de 10/12 e o antes e depois. Número local, para comparar e achar gargalo, não para medir produção."
 ---
 
 **Aviso:** número local não vale como produção (VM Docker com 2 vCPU, 2 GB, no Mac). Serve para comparar e achar gargalo. Teste **parcial**, com volume reduzido e degraus curtos; o SOAP em lote não rodou e os anexos usaram simulador de armazenamento.
@@ -128,3 +128,9 @@ Leitura: a listagem e a fila melhoraram bastante; a emissão REST é igual ou me
 ### O que NÃO foi testado no reteste
 `RecepcionarLoteRps` com lote de vários RPS e RPS assinado; consultas e cancelamento por SOAP; validação ICP real; mais de uma inscrição no SOAP; soak; repetição de 3 vezes dos degraus; memória da API e do worker (continua sem amostrar o processo certo); exportação de 150 pedidos para outras rotas; confirmação se o corte da trava é 9, 10 ou 11.
 Pastas e arquivos novos: `nota-carioca-estresse/bin1210/`, `cadeia/`, `soap.js`, `soap1.sh`, `resultados/*1210*`.
+
+## Ver também
+
+- [Resumo dos testes](/nota-carioca-v2/relatorios/resumo-dos-testes): antes e depois em uma tabela
+- [Mapa por domínio: emissão](/nota-carioca-v2/legado-para-v2/mapa-por-dominio#emissao-nfse): regras de emissão no legado e na v2
+- [Mapa por domínio: web services SOAP](/nota-carioca-v2/legado-para-v2/mapa-por-dominio#webservices-soap): o SOAP ABRASF testado no CG-07

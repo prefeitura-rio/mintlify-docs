@@ -1,6 +1,6 @@
 ---
-title: "Jornadas passo a passo"
-description: "As jornadas principais, do legado à v2."
+title: "Jornadas"
+description: "As jornadas principais passo a passo, comparando o comportamento do legado com o da v2. Cada passo cita a fonte no código."
 ---
 
 ## identidade
@@ -350,7 +350,7 @@ Solicitar transferência bancária da Conta Carioca (spec:811-905).
 
 ## declaracoes-regimes
 
-#### 1. DSPREST em contingência do Plano B (data de emissão base maior ou igual a `InicioPlanoB`)
+### 1. DSPREST em contingência do Plano B (data de emissão base maior ou igual a `InicioPlanoB`)
 
 | Legado | v2 |
 |---|---|
@@ -382,7 +382,7 @@ Fonte: DEC-R31, R35 a R39; `NFS/Nota.aspx.vb:355-530, 848-870, 1083-1091, 1210-1
 
 ## retencao-tomador
 
-#### 1. Responsável aceita ou recusa a retenção de uma DSPREST recebida
+### 1. Responsável aceita ou recusa a retenção de uma DSPREST recebida
 
 | Legado | v2 |
 |---|---|
@@ -415,7 +415,7 @@ Fonte: RET-R44 a R49, R53; `reclamacao/Registro.aspx.vb:186-260, 860-890`.
 
 ## fiscalizacao
 
-#### 1. Fiscal responsável inclui documentos numa ficha de fiscalização
+### 1. Fiscal responsável inclui documentos numa ficha de fiscalização
 
 | Legado | v2 |
 |---|---|
@@ -446,7 +446,7 @@ Fonte: FIS-R74 a R77; `contribuinte/AusenciaMovimento.aspx.vb:56-313`; entregas 
 
 ## confissao-constituicao
 
-#### 1. Fiscal cadastra, gera e transmite uma constituição de crédito
+### 1. Fiscal cadastra, gera e transmite uma constituição de crédito
 
 | Legado | v2 |
 |---|---|
@@ -528,3 +528,8 @@ Jornada: da carga da Receita Federal à análise do fiscal.
 | Verifica ocorrências em ordem de código, grava tipos de valor (SN-R40 a R43) | `Verificar` função pura em Go; grava em lote; quantidade de ocorrências sempre gravada (C-NOTA-591-1) |
 | Fiscal abre "Análise de Compatibilidade" (11708) e filtra raiz e período (SN-R50) | `GET /v1/fiscal/simples/analise-compatibilidade`; sem raiz usa o resumo mensal (NOTA-608) |
 | Detalha a raiz no livro fiscal e marca "impede certidão" (SN-R49, R56) | Detalhe pelas rotas `/v1/simples/...`; marca na configuração da certidão |
+
+## Ver também
+
+- [Mapa por domínio](/nota-carioca-v2/legado-para-v2/mapa-por-dominio): regras e status por jornada
+- [Guia visual das jornadas](/nota-carioca-v2/relatorios/guia-visual-das-jornadas): as mesmas jornadas, em telas da v2

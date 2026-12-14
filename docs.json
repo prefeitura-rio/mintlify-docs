@@ -118,7 +118,7 @@
         "tab": "Nota Carioca v2",
         "groups": [
           {
-            "group": "Visão Geral",
+            "group": "Visão geral",
             "pages": [
               "nota-carioca-v2/overview"
             ]
@@ -137,8 +137,9 @@
             ]
           },
           {
-            "group": "Relatórios e Planos de Teste",
+            "group": "Testes",
             "pages": [
+              "nota-carioca-v2/relatorios/resumo-dos-testes",
               "nota-carioca-v2/relatorios/teste-de-ux",
               "nota-carioca-v2/relatorios/guia-visual-das-jornadas",
               "nota-carioca-v2/relatorios/teste-de-estresse"
@@ -150,9 +151,14 @@
         "tab": "SISGEN v2",
         "groups": [
           {
+            "group": "Visão geral",
+            "pages": [
+              "sisgen-v2/overview"
+            ]
+          },
+          {
             "group": "QA",
             "pages": [
-              "sisgen-v2/overview",
               "sisgen-v2/relatorio-qa-ux-2026-12-08",
               "sisgen-v2/plano-de-teste-dos-perfis"
             ]
