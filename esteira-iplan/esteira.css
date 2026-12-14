@@ -24,3 +24,30 @@
   .ei-c11 { grid-area: 6 / 1; } .ei-c12 { grid-area: 6 / 2; }
   .ei-bifrost { grid-area: 7 / 1; } .ei-gcs { grid-area: 7 / 3; } .ei-infisical { grid-area: 7 / 5; }
 }
+
+/* Estados da issue (esteira-iplan/caminho-de-uma-issue) */
+.ei-c.ei-red { border-left: 2px dashed color-mix(in srgb, currentColor 70%, transparent); }
+.ei-c .ei-ends.ei-show { display: block; }
+.ei-note { font-size: 0.78rem; opacity: 0.8; margin-top: 0.6rem; }
+.ei-box small { display: block; font-size: 0.72rem; opacity: 0.75; margin-top: 0.3rem; }
+@media (min-width: 1100px) {
+  .ei-est .ei-ends.ei-show { position: static; width: auto; height: auto; clip: auto; white-space: normal; overflow: visible; }
+  .es-backlog { grid-area: 1 / 1; } .es-a1 { grid-area: 1 / 2; } .es-todo { grid-area: 1 / 3; } .es-a2 { grid-area: 1 / 4; } .es-progress { grid-area: 1 / 5; }
+  .es-a3 { grid-area: 2 / 5; } .es-d1 { grid-area: 2 / 3; } .es-d2 { grid-area: 2 / 4; }
+  .es-done { grid-area: 3 / 1; } .es-a5 { grid-area: 3 / 2; } .es-homol { grid-area: 3 / 3; } .es-a4 { grid-area: 3 / 4; } .es-aguard { grid-area: 3 / 5; }
+  .es-d3 { grid-area: 4 / 3; } .es-blocked { grid-area: 5 / 3; } .es-canceled { grid-area: 5 / 1; }
+}
+
+/* Linha do tempo da SISG-1181 */
+.ei-tl { margin: 1.5rem 0; }
+.ei-tl h4 { margin: 0 0 0.8rem; font-size: 0.95rem; }
+.ei-axis { position: relative; height: 1.1rem; font-size: 0.72rem; opacity: 0.8; }
+.ei-axis span { position: absolute; transform: translateX(-50%); }
+.ei-track { display: flex; height: 2.4rem; border: 1px solid color-mix(in srgb, currentColor 70%, transparent); }
+.ei-track div { min-width: 0; overflow: hidden; font-size: 0.7rem; line-height: 1.15; text-align: center; display: flex; align-items: center; justify-content: center; border-left: 1px solid color-mix(in srgb, currentColor 70%, transparent); background: color-mix(in srgb, currentColor 8%, transparent); }
+.ei-track div.ei-gap { background: none; border-left: 0; }
+.ei-track div.ei-s2 { background: color-mix(in srgb, currentColor 20%, transparent); }
+.ei-lane { margin-top: 0.9rem; }
+.ei-lane b { display: block; font-size: 0.85rem; }
+.ei-lane ul { margin: 0.2rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; }
+.ei-axis, .ei-track { margin-left: 1rem; margin-right: 1rem; }

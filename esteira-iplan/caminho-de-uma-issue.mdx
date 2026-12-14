@@ -10,7 +10,27 @@ Este capítulo mostra o caminho de uma issue do Backlog ao Done, primeiro em tes
 
 ## As colunas e quem move a issue
 
-![Diagrama dos estados da issue: Backlog, Todo, In Progress, Aguardando Homologação, Homologação, Done, Blocked e Canceled](/images/esteira-iplan/estados.svg)
+<div className="ei-fig" role="group" aria-label="Estados da issue: Backlog, Todo, In Progress, Aguardando Homologação, Homologação e Done, com as devoluções, o bloqueio e o cancelamento">
+  <div className="ei-grid ei-est">
+    <div className="ei-box es-backlog"><b>Backlog</b></div>
+    <div className="ei-c es-a1" data-h="→" data-v="↓"><span className="ei-lbl">Maestro reabastece</span><span className="ei-ends">Backlog para Todo</span></div>
+    <div className="ei-box es-todo"><b>Todo</b></div>
+    <div className="ei-c es-a2" data-h="→" data-v="↓"><span className="ei-lbl">executor assume</span><span className="ei-ends">Todo para In Progress</span></div>
+    <div className="ei-box es-progress"><b>In Progress</b></div>
+    <div className="ei-c es-a3" data-h="↓" data-v="↓"><span className="ei-lbl">executor entrega</span><span className="ei-ends">In Progress para Aguardando Homologação</span></div>
+    <div className="ei-box es-aguard"><b>Aguardando Homologação</b></div>
+    <div className="ei-c es-a4" data-h="←" data-v="↓"><span className="ei-lbl">Maestro: merge</span><span className="ei-ends">Aguardando Homologação para Homologação</span></div>
+    <div className="ei-box es-homol"><b>Homologação</b></div>
+    <div className="ei-c es-a5" data-h="←" data-v="↓"><span className="ei-lbl">validação 6.2 aprovada</span><span className="ei-ends">Homologação para Done</span></div>
+    <div className="ei-box es-done"><b>Done</b></div>
+    <div className="ei-c es-d1 ei-red" data-h="↑" data-v="↑"><span className="ei-lbl">reprovada na 6.2: revert na main e volta na frente da fila (label "Reprovado homologação")</span><span className="ei-ends ei-show">Homologação para Todo</span></div>
+    <div className="ei-c es-d2 ei-red" data-h="↖" data-v="↑"><span className="ei-lbl">devolvida antes do merge: CI vermelho, conflito, revisão 6.1 faltando</span><span className="ei-ends ei-show">Aguardando Homologação para Todo</span></div>
+    <div className="ei-c es-d3 ei-red" data-h="↕" data-v="↕"><span className="ei-lbl">label Bloqueio ou Parado; resposta, retomada</span><span className="ei-ends ei-show">In Progress para Blocked; Blocked para Todo</span></div>
+    <div className="ei-box es-blocked"><b>Blocked</b></div>
+    <div className="ei-box es-canceled"><b>Canceled</b><span>botão Cancelar issue, relato do QA ou proposta aprovada do curador</span></div>
+  </div>
+  <p className="ei-note">Linha contínua: caminho normal. Linha tracejada: devoluções e bloqueio. Homologação e Done são sempre do Maestro.</p>
+</div>
 
 *Figura 1. Estados da issue e quem a move de um estado para outro.*
 
@@ -60,7 +80,29 @@ Toda a conversa entre agentes e Maestro passa por campos do It's a Plan, escrito
 
 A issue "pedidos: Enviar ao fornecedor…" (PR 1276 no repositório `sisgen-v2`) foi entregue pelo Executor 9, devolvida pelo Maestro porque o CI estava vermelho e refeita pelo Executor 2, sem nenhuma pessoa no meio. Tudo abaixo foi lido na linha do tempo da issue.
 
-![Linha do tempo da SISG-1181 em 10/12/2026: uma devolução antes do merge](/images/esteira-iplan/linha-do-tempo.svg)
+<div className="ei-tl" role="group" aria-label="Linha do tempo da SISG-1181 em 10/12/2026: a issue fica em In Progress com o Executor 9, entra em Aguardando Homologação, é devolvida ao Todo e volta a In Progress com o Executor 2">
+  <h4>SISG-1181, 10/12/2026: uma devolução antes do merge</h4>
+  <div className="ei-axis" aria-hidden="true">
+      <span style={{left: "0.00%"}}>03:00</span>
+      <span style={{left: "19.05%"}}>04:00</span>
+      <span style={{left: "38.10%"}}>05:00</span>
+      <span style={{left: "57.14%"}}>06:00</span>
+      <span style={{left: "76.19%"}}>07:00</span>
+      <span style={{left: "95.24%"}}>08:00</span>
+  </div>
+  <div className="ei-track">
+      <div className="ei-gap" style={{flexGrow: 15}} title=""></div>
+      <div className="" style={{flexGrow: 156}} title="In Progress, Executor 9, 03:15 a 05:51">In Progress (Executor 9)</div>
+      <div className="ei-s2" style={{flexGrow: 28}} title="Aguardando Homologação, 05:51 a 06:19">Aguardando</div>
+      <div className="" style={{flexGrow: 8}} title="Todo, 06:19 a 06:27"></div>
+      <div className="" style={{flexGrow: 78}} title="In Progress, Executor 2, 06:27 a 07:45">In Progress (Executor 2)</div>
+      <div className="ei-s2" style={{flexGrow: 30}} title="Aguardando Homologação, 07:45 a 08:15">Aguard.</div>
+  </div>
+  <div className="ei-lane"><b>Coluna da issue</b><ul><li>03:15 a 05:51: In Progress (Executor 9)</li><li>05:51 a 06:19: Aguardando Homologação</li><li>06:19 a 06:27: Todo</li><li>06:27 a 07:45: In Progress (Executor 2)</li><li>07:45 a 08:15: Aguardando Homologação</li></ul></div>
+  <div className="ei-lane"><b>Executor 9</b><ul><li>03:15: pega a issue</li><li>05:51: entrega + 6.1 aprovada (SHA cc9489c4)</li></ul></div>
+  <div className="ei-lane"><b>Maestro</b><ul><li>06:19: devolve: CI vermelho, Esteira = devolvida</li><li>07:45: Esteira = CI da fila</li></ul></div>
+  <div className="ei-lane"><b>Executor 2</b><ul><li>06:27: pega a issue e assume (Todo 8 min)</li><li>07:45: nova entrega, 49/49 checks (SHA 1b335537)</li></ul></div>
+</div>
 
 *Figura 3. Linha do tempo da SISG-1181 em 10/12/2026, com a devolução antes do merge.*
 
