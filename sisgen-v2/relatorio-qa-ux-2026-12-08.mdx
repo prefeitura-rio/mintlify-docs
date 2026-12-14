@@ -1,0 +1,299 @@
+---
+title: "Relatório de QA e UI/UX, 08/12/2026"
+description: "Staging do SISGEN v2, perfil Administrador geral, somente consulta: 13 pontos de UI/UX e 8 achados funcionais."
+---
+
+Staging (sisgen.staging.iplan.dados.rio), 08/12/2026, perfil Administrador geral, somente consulta. Nada foi incluído, alterado, excluído ou enviado.
+
+## 1. Resumo
+
+13 pontos de UI/UX (heurísticas de Nielsen) e 8 achados funcionais. As 165 telas alcançadas pelo menu e por "Cadastros e consultas" abriram sem erro. As 61 de "Cadastros e consultas" não tinham entrado nas rodadas anteriores e só foram abertas nesta.
+
+**Levar primeiro:** U3 (saldo cortado), U2 (busca abre outra tela), F7 (rótulo da lista e do detalhe) e U1 (pedidos e notas só na busca, para o Administrador).
+
+**Pontos fortes**
+
+| O que funciona bem |
+|---|
+| Sair de um formulário preenchido pede confirmação e guarda rascunho. |
+| O pedido mostra as etapas e uma linha do tempo; o botão Voltar dele mantém a unidade consultada. |
+| Teclado, "Ir para o conteúdo" e painel de acessibilidade (contraste, tamanho, fonte, Libras). |
+| A maioria dos formulários marca os campos obrigatórios (81 de 91 com três ou mais campos). |
+| Em tela de 320 px, tema claro e texto maior: sem rolagem lateral nem contraste baixo nas telas do menu. |
+
+## 2. UI/UX
+
+### U1. Pedidos e notas fiscais não aparecem no menu
+
+**Gravidade:** Baixa, decisão de projeto; falta ver Unidade e CRE. **Onde:** Menu e Cadastros e consultas. **Heurísticas:** H2, H6.
+
+**O que acontece:** O menu tem Preços, Compras, Cardápios, Pagamentos, PNAE, Relatórios e Administração. Pedidos da unidade e Notas fiscais só aparecem pela busca ou dentro de "Cadastros e consultas", uma página com 61 links.
+
+**Por que importa:** O código do SISGEN v2 (ADRs de 06/12 e 08/12) mostra que é decisão: o Administrador vê só cadastros e consultas, e as tarefas de outro perfil ficam na busca. Unidade e CRE têm grupos próprios ("Pedidos", "Notas e pagamento"), ainda não vistos na tela. Para o Administrador, achar Pedidos depende de saber o nome.
+
+**Sugestão:** Ver o menu da Unidade e da CRE. Para o Administrador, manter um atalho para Pedidos na página inicial.
+
+![Pedidos e notas dentro de "Cadastros e consultas".](/images/sisgen-v2/kaq0zo.jpg)
+
+*Pedidos e notas dentro de "Cadastros e consultas".*
+
+### U2. A busca (Ctrl K) não põe o nome exato primeiro
+
+**Gravidade:** Média. **Onde:** Busca "Buscar ou ir para". **Heurísticas:** H6, H7.
+
+**O que acontece:** Digitar "Notas fiscais" e apertar Enter abre "Relatórios da permissão". Em "pedido", Pedidos da unidade é o 4º resultado; em "nota fiscal", o 1º é "Naturezas de operação".
+
+**Por que importa:** Como várias telas só são achadas pela busca (U1), errar a ordem leva à tela errada.
+
+**Sugestão:** Ordenar: nome igual, depois nome que começa com o termo, depois o resto.
+
+!["Notas fiscais" aparece em segundo lugar.](/images/sisgen-v2/kmevbk.jpg)
+
+*"Notas fiscais" aparece em segundo lugar.*
+
+### U3. Saldo disponível fica cortado em Permissões de compra
+
+**Gravidade:** Média. **Onde:** Compras e contratos > Permissões de compra. **Heurísticas:** H1, H8.
+
+**O que acontece:** Em janela de 1470 px, a coluna "Saldo disponível (R$)" fica fora da área visível. O painel de filtros ocupa a esquerda e a vigência quebra em três linhas.
+
+**Por que importa:** O saldo é o motivo de abrir a tela.
+
+**Sugestão:** Recolher os filtros por padrão ou fixar a coluna de saldo; vigência em uma ou duas linhas.
+
+![A última coluna aparece pela metade.](/images/sisgen-v2/kfczjm.jpg)
+
+*A última coluna aparece pela metade.*
+
+### U4. Pedido sem gêneros oferece "Reservar o saldo"
+
+**Gravidade:** Média. **Onde:** Pedidos da unidade > pedido 6/2026. **Heurísticas:** H5.
+
+**O que acontece:** A tela diz "O pedido não tem gêneros" e mantém "Reservar o saldo" habilitado como ação principal. "Aprovar o pedido" está corretamente desabilitado. Não cliquei, então não sei o que o sistema responde.
+
+**Por que importa:** Convida a uma ação que não faz sentido.
+
+**Sugestão:** Desabilitar e destacar "Incluir gênero" como próximo passo.
+
+![Etapa de reserva em um pedido vazio.](/images/sisgen-v2/8z7l7y.jpg)
+
+*Etapa de reserva em um pedido vazio.*
+
+### U5. No celular, as ações ficam depois de oito etapas e sob botões flutuantes
+
+**Gravidade:** Média. **Onde:** Página do pedido, 375 px. **Heurísticas:** H7, H8.
+
+**O que acontece:** As oito etapas viram oito cartões empilhados antes da aprovação. Os botões de acessibilidade, Libras e a barra inferior cobrem parte do conteúdo. Visto em janela simulada, não em aparelho.
+
+**Por que importa:** A ação do momento fica longe e parcialmente escondida.
+
+**Sugestão:** Mostrar só a etapa atual, com as demais recolhidas.
+
+![Largura de 375 px (simulada).](/images/sisgen-v2/07mpk3-corte.jpg)
+
+*Largura de 375 px (simulada).*
+
+### U6. A mesma ação de buscar tem nomes diferentes
+
+**Gravidade:** Média. **Onde:** Várias telas. **Heurísticas:** H4.
+
+**O que acontece:** O botão principal dos formulários é "Consultar" em 36 telas, "Procurar" em 20, "Mostrar" em 5 e "Filtrar" em 2.
+
+**Por que importa:** A pessoa precisa reaprender em cada tela.
+
+**Sugestão:** Padronizar um verbo para consulta.
+
+### U7. Códigos internos aparecem na auditoria
+
+**Gravidade:** Média. **Onde:** Administração > Auditoria e Auditoria de cardápios. **Heurísticas:** H2.
+
+**O que acontece:** Colunas mostram "C668T", "C669T" e "C072T CARDAPIO".
+
+**Por que importa:** Não dizem nada a quem usa o sistema.
+
+**Sugestão:** Mostrar o nome da tela e do campo; deixar o código como detalhe.
+
+![Códigos em "Tela de origem" e "Entidade".](/images/sisgen-v2/g74juz.jpg)
+
+*Códigos em "Tela de origem" e "Entidade".*
+
+### U8. Data passada em sábado não gera aviso no campo
+
+**Gravidade:** Baixa. **Onde:** Incluir pedido. **Heurísticas:** H5.
+
+**O que acontece:** 26/12/2020 é aceita ao sair do campo, sem aviso. Não gravei, então o servidor pode recusar depois.
+
+**Por que importa:** O erro só apareceria no final do preenchimento.
+
+**Sugestão:** Avisar no próprio campo.
+
+![Início da entrega em data antiga.](/images/sisgen-v2/tefczc.jpg)
+
+*Início da entrega em data antiga.*
+
+### U9. Campos "Dia de cópia" confusos
+
+**Gravidade:** Baixa, a confirmar. **Onde:** Incluir pedido. **Heurísticas:** H2.
+
+**O que acontece:** O rótulo é "Dia de cópia para o dia 1", e há três campos enquanto "Dias de entrega" está em 5. Pode ser regra do sistema antigo.
+
+**Por que importa:** Não fica claro o que preencher nem o que acontece com os dias 4 e 5.
+
+**Sugestão:** Rótulos com as datas reais e um campo por dia de entrega.
+
+![Só três dias de cópia.](/images/sisgen-v2/i7frnp.jpg)
+
+*Só três dias de cópia.*
+
+### U10. Campo Unidade mostra só o código
+
+**Gravidade:** Baixa. **Onde:** Pedidos da unidade e Incluir pedido. **Heurísticas:** H4, H6.
+
+**O que acontece:** Depois de escolhida, a unidade aparece como "99001001". O campo Secretaria mostra nome e código.
+
+**Por que importa:** Não dá para conferir se é a escola certa sem consultar.
+
+**Sugestão:** Mostrar nome e código.
+
+![Unidade só com o código.](/images/sisgen-v2/4jofcy.jpg)
+
+*Unidade só com o código.*
+
+### U11. Menu longo e com nomes parecidos
+
+**Gravidade:** Baixa. **Onde:** Compras e contratos. **Heurísticas:** H6, H8.
+
+**O que acontece:** O grupo tem 37 itens, e 8 nomes giram em torno de "permissão".
+
+**Por que importa:** Aumenta a chance de abrir a tela errada.
+
+**Sugestão:** Agrupar por tarefa e revisar os nomes com quem usa.
+
+### U12. "Relatórios prontos" repete o mesmo nome
+
+**Gravidade:** Baixa. **Onde:** Início. **Heurísticas:** H6.
+
+**O que acontece:** Quatro itens "Auditoria de cardápios" só mudam no número da requisição.
+
+**Sugestão:** Mostrar data, hora e parâmetro do pedido.
+
+![Itens iguais no Início.](/images/sisgen-v2/ovkj25.jpg)
+
+*Itens iguais no Início.*
+
+### U13. "Enviar ao SIAFIC" em destaque com o SIAFIC desligado
+
+**Gravidade:** Baixa, a confirmar. **Onde:** Processo de pagamento. **Heurísticas:** H1, H5.
+
+**O que acontece:** O menu avisa que o envio depende do SIAFIC, "desligado nesta fase", mas o processo tem o botão habilitado como ação principal. Não cliquei.
+
+**Sugestão:** Desabilitar com a mesma explicação do menu.
+
+![Botão principal do processo.](/images/sisgen-v2/y3szig.jpg)
+
+*Botão principal do processo.*
+
+## 3. Achados funcionais
+
+### F1. "Limpar todos" mantém a Secretaria preenchida
+
+**Gravidade:** Média. **Onde:** Processos de pagamento.
+
+**O que acontece:** Depois de limpar, o campo continua preenchido e a tela pede para informar a secretaria.
+
+**Sugestão:** Limpar o campo junto com o filtro.
+
+### F2. "Limpar todos" mantém datas preenchidas
+
+**Gravidade:** Baixa. **Onde:** Cardápios.
+
+**O que acontece:** "Válidos a partir de" e "Em vigor em" continuam preenchidos, e a lista volta completa.
+
+**Sugestão:** Limpar os campos.
+
+![Datas mantidas com 10 cardápios listados.](/images/sisgen-v2/00v8hn.jpg)
+
+*Datas mantidas com 10 cardápios listados.*
+
+### F3. A tela já abre com erro
+
+**Gravidade:** Baixa. **Onde:** Processos de pagamento.
+
+**O que acontece:** Aparece "Informe a secretaria dos processos" em vermelho antes de qualquer ação.
+
+**Sugestão:** Mostrar como orientação.
+
+### F4. Data inválida no endereço some com a lista
+
+**Gravidade:** Baixa. **Onde:** Cardápios.
+
+**O que acontece:** Com 31/02/2026 vindo pelo endereço, não há lista nem aviso. Digitando no campo, a validação funciona.
+
+**Sugestão:** Avisar também nesse caso.
+
+### F5. Voltar perde a busca
+
+**Gravidade:** Média. **Onde:** Grupamentos de licitação.
+
+**O que acontece:** Buscar "carne", abrir um item e voltar mostra os 38 grupamentos com o campo vazio, mas o endereço ainda tem a busca. "Voltar para a lista" também perde.
+
+**Sugestão:** Restaurar a busca a partir do endereço.
+
+![Depois de voltar.](/images/sisgen-v2/0ljr83.jpg)
+
+*Depois de voltar.*
+
+### F6. Consulta sem resultado aparece como erro
+
+**Gravidade:** Baixa. **Onde:** Auditoria de cardápios.
+
+**O que acontece:** Uma data sem registros mostra caixa vermelha.
+
+**Sugestão:** Tratar como lista vazia.
+
+![Mensagem em vermelho.](/images/sisgen-v2/qyhn9o.jpg)
+
+*Mensagem em vermelho.*
+
+### F7. Valor diferente entre lista e detalhe
+
+**Gravidade:** Baixa, por desenho do sistema antigo. **Onde:** Processo 99/00/000000/4001.
+
+**O que acontece:** A lista (e o CSV) mostra R$ 600,00; o detalhe mostra R$ 1.000,00 em "Valor das notas" (R$ 600,00 + R$ 400,00). Confirmado no código: a lista mostra o valor do registro de pagamento (o da soma das notas só se não houver registro, como no N100T do legado); o detalhe soma as notas.
+
+**Por que importa:** É valor de pagamento, e as duas telas usam o mesmo nome para valores de origem diferente.
+
+**Sugestão:** Manter a regra, que é a do legado, e rotular cada valor ("Valor do registro" e "Valor das notas").
+
+![Lista: R$ 600,00 na linha 99/00/000000/4001.](/images/sisgen-v2/5qla9j.jpg)
+
+*Lista: R$ 600,00 na linha 99/00/000000/4001.*
+
+![Detalhe: R$ 1.000,00.](/images/sisgen-v2/y3szig.jpg)
+
+*Detalhe: R$ 1.000,00.*
+
+### F8. Depois de Voltar, "Limpar todos" deixa o texto no campo
+
+**Gravidade:** Baixa. **Onde:** Fornecedores.
+
+**O que acontece:** A lista volta inteira, mas a busca continua escrita. Em Operadores logísticos só foi visto no teste automático.
+
+**Sugestão:** Sincronizar o campo com o endereço.
+
+![Campo preenchido com a lista completa.](/images/sisgen-v2/grx9hl-corte.jpg)
+
+*Campo preenchido com a lista completa.*
+
+## 4. O que não foi avaliado
+
+| Item | Precisa de |
+|---|---|
+| Incluir, alterar, excluir, enviar e pedir relatório; confirmações e erros de gravação | Autorização para gravar nos dados de demonstração, ou ambiente local |
+| Perfis Unidade, CRE e demais: menu, permissões e o fluxo de aprovação | Contas descritas no documento "Perfis de staging para homologação" (It's a Plan, projeto DEV) |
+| Regras e cálculos contra o sistema antigo | Acesso ao código |
+| Leitor de tela, aparelho real, Safari e Firefox | Uma rodada específica |
+| Consultas que exigem escolher contrato, gênero ou fornecedor | Nova rodada com os dados de demonstração |
+| Teste com servidores usando o sistema | Pessoas usuárias |
+
+Esta é uma avaliação especializada. Não substitui teste com usuários.

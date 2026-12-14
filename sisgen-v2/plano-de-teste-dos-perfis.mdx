@@ -1,0 +1,59 @@
+---
+title: "Plano de teste dos perfis"
+description: "Plano de teste dos perfis do SISGEN, só leitura, para executar quando houver as senhas."
+---
+
+Fonte: código e docs do `sisgen-v2` (clone local, só leitura): `docs/paridade/seguranca-acesso.md` (SEG-R05, R18, R33, R40),
+ADR 2026-11-28 (níveis e acessos), ADR 2026-12-06 (escopo da tela no menu), ADR 2026-12-08 (telas de ação de outro perfil só
+na busca; integrações desligadas) e `backend/internal/demo/perfis.go` (matriz de demonstração).
+O que está abaixo é o ESPERADO pelo código. Divergência vista no staging = achado.
+
+## Contas de demonstração (staging)
+| Perfil | CPF | Escopo |
+|---|---|---|
+| Administrador | CPF de demonstração (ver `perfis.go`) | nenhum (todas as secretarias) |
+| Gestor | CPF de demonstração (ver `perfis.go`) | secretaria 91 |
+| CRE | CPF de demonstração (ver `perfis.go`) | secretaria 91, CRE 91 |
+| Unidade | CPF de demonstração (ver `perfis.go`) | escola 99001001 |
+| Consulta | CPF de demonstração (ver `perfis.go`) | nenhum, só consulta |
+Senhas: só a do Administrador é conhecida. Não tentar a dele nas outras contas.
+
+## Matriz esperada por módulo (C consultar, I incluir, A alterar, E excluir)
+| Módulo | Admin | Gestor | CRE | Unidade | Consulta |
+|---|---|---|---|---|---|
+| C Cadastro | CIAE | CIAE | C | C | C |
+| E Pedidos | CIAE | CIAE | CIA | CIA | C |
+| F Financeiro | CIAE | CIAE | C | nada | C |
+| N Nota fiscal | CIAE | CIAE | CIA | C | C |
+| M Consumo | CIAE | CIAE | CIA | CIA | C |
+| P Pagamento | CIAE | CIAE | C | nada | C |
+| S Segurança | CIAE | CIA | nada | nada | nada |
+| A Administração | CIAE | C | nada | nada | C |
+| B Cobrança | CIAE | C | nada | nada | C |
+| R Relatório | CIAE | C | C | C | C |
+Exceções por especificação: aprovação, estorno e fechamento do pedido e o pedido das justificativas da CRE só para alguns perfis;
+segmentos e grupos de atendimento da unidade têm manutenção em mais perfis.
+
+## Casos (cada um: perfil, o que fazer, esperado)
+Menu e busca
+1. Cada perfil: abrir o início e contar os grupos do menu. Esperado: só módulos com ao menos uma operação (SEG-R06); Unidade sem Financeiro, Pagamento, Segurança, Administração e Cobrança.
+2. Consulta: nenhum botão de incluir, alterar, excluir ou enviar em nenhuma tela. Esperado: ausentes ou desabilitados com explicação.
+3. Buscar (Ctrl K) o nome de uma tela de outro perfil. Esperado: aparece só na busca, com a ação respeitando o perfil (ADR 2026-12-08).
+4. Unidade e CRE: tela exclusiva da CRE ou da secretaria (calendário de preparo, montagem do processo de pagamento, lotes do operador, telas do PNAE, carga do lote do acumulado). Esperado: fora do menu; pelo endereço, "Você não tem acesso" com o nome da tela e de quem ela é (ADR 2026-12-06).
+5. Reabrir o item U1 do relatório: menu da Unidade e da CRE tem Pedidos e Notas fiscais no menu? (decide a severidade do SISG-1462).
+
+Escopo de órgão (só leitura)
+6. Gestor: lista de pedidos, unidades e processos só da secretaria 91 (nada de 92 a 96).
+7. CRE: só unidades da CRE 91. Abrir o endereço de uma unidade de outra CRE. Esperado: 403 `fora_do_escopo`, sem dado do registro (SEG-T36).
+8. Unidade: só a escola 99001001 em Pedidos da unidade; o campo Unidade vem fixo.
+9. Consulta e Administrador: sem filtro de secretaria imposto; a Secretaria precisa ser informada onde a tela exige (ver SISG-1453).
+
+Mensagens
+10. Recusa mostra texto de linguagem simples, sem "órgão" nem código técnico (ADR 2026-12-06, item 3).
+11. Sessão: perfil com mais de uma secretaria escolhe a ativa (SEG-R38). Provavelmente nenhuma conta de demonstração tem; anotar.
+
+Integrações
+12. "Enviar ao SIAFIC" em cada perfil: estado do botão com o SIAFIC desligado (ADR 2026-12-08; relacionado ao U13 do SISG-1462).
+
+## O que NÃO fazer no staging
+Gravar, enviar, excluir, copiar dado pessoal, usar e-mail ou SIAFIC reais, testar senha de outra conta. Dado real da homologação do legado convive com a demonstração (secretarias 91 a 96, "Demonstração" no nome): usar só a demonstração.
