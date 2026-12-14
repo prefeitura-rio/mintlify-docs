@@ -1,58 +1,35 @@
-/* Diagramas da esteira. Cores herdam do tema; vermelho só nas devoluções. */
-.ei-fig { margin: 1.5rem 0; padding: 0; container-type: inline-size; --ei-red: #b42318; --ei-line: color-mix(in srgb, currentColor 70%, transparent); }
-.dark .ei-fig { --ei-red: #ff8a80; }
+/* Figuras da esteira: desenho em SVG dentro da página quando há largura; lista de peças em tela estreita. As cores seguem o tema. */
+.ei-fig { margin: 1.5rem 0; container-type: inline-size; --ei-r: #b42318; --ei-p: #6d3fd1; --ei-o: #92400e; --ei-g: #15803d; --ei-bg: rgb(var(--background-light, 255 255 255)); --ei-line: color-mix(in srgb, currentColor 65%, transparent); }
+.dark .ei-fig { --ei-r: #ff8a80; --ei-p: #b9a3ff; --ei-o: #f0b273; --ei-g: #7ddc9a; --ei-bg: rgb(var(--background-dark, 14 14 16)); }
+.ei-svg { display: none; width: 100%; height: auto; margin: 0; color: inherit; font-family: inherit; }
+.ei-svg .ei-t { fill: currentColor; }
+.ei-svg text.ei-m, .ei-svg .ei-d.ei-m { fill: color-mix(in srgb, currentColor 88%, transparent); }
+.ei-svg text.ei-r, .ei-svg .ei-d.ei-r { fill: var(--ei-r); }
+.ei-svg text.ei-p, .ei-svg .ei-d.ei-p { fill: var(--ei-p); }
+.ei-svg text.ei-o, .ei-svg .ei-d.ei-o { fill: var(--ei-o); }
+.ei-svg text.ei-g, .ei-svg .ei-d.ei-g { fill: var(--ei-g); }
+.ei-svg .ei-halo { stroke: var(--ei-bg); stroke-width: 3.5px; paint-order: stroke; }
+.ei-svg .ei-b { fill: var(--ei-bg); stroke: var(--ei-line); }
+.ei-svg .ei-bred { stroke: var(--ei-r); }
+.ei-svg .ei-l { fill: none; stroke: var(--ei-line); }
+.ei-svg .ei-l.ei-r { stroke: var(--ei-r); }
+.ei-svg .ei-l.ei-p { stroke: var(--ei-p); }
+.ei-svg .ei-l.ei-g { stroke: var(--ei-g); }
+.ei-svg .ei-ax { stroke: color-mix(in srgb, currentColor 20%, transparent); }
 .ei-grid { display: flex; flex-direction: column; gap: 0.5rem; }
-.ei-box { border: 1.5px solid var(--ei-line); padding: 0.6rem 0.8rem; text-align: center; }
+.ei-box { border: 1.5px solid var(--ei-line); padding: 0.6rem 0.8rem; }
 .ei-box b { display: block; font-size: 0.95rem; }
-.ei-box > span:not(.ei-ios) { display: block; font-size: 0.8rem; opacity: 0.75; }
-.ei-box.ei-main { border-width: 3px; border-color: currentColor; }
-.ei-box.ei-ext { border-style: dashed; }
-.ei-ios { display: block; margin-top: 0.4rem; text-align: left; font-size: 0.78rem; }
-.ei-box > .ei-ios { opacity: 1; font-size: 0.78rem; }
-.ei-io { display: block; opacity: 0.85; }
+.ei-box > span { display: block; font-size: 0.85rem; }
+.ei-ios { margin-top: 0.4rem; }
+.ei-io { display: block; }
 .ei-io i { font-style: normal; font-weight: 600; }
-.ei-io.ei-rd, .ei-rd { color: var(--ei-red); }
-.ei-c { display: none; font-size: 0.78rem; text-align: center; line-height: 1.3; padding: 0.15rem 0.4rem; }
-.ei-c::before { display: block; font-size: 1.2rem; line-height: 1; }
-.ei-lbl { display: block; font-weight: 600; }
-.ei-ends { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.ei-c .ei-ends.ei-show { position: static; width: auto; height: auto; clip: auto; white-space: normal; overflow: visible; display: block; font-size: 0.72rem; opacity: 0.8; margin-top: 0.2rem; }
-.ei-c.ei-dash { border-left: 1px dashed var(--ei-line); }
-.ei-c.ei-red { color: var(--ei-red); border-left: 2px solid var(--ei-red); font-weight: 600; }
-.ei-note { font-size: 0.78rem; opacity: 0.9; margin-top: 0.6rem; }
-.ei-box small { display: block; font-size: 0.72rem; opacity: 0.75; margin-top: 0.3rem; }
-@container (min-width: 600px) {
-  .ei-grid { display: grid; grid-template-columns: 1fr 6.5rem 1fr 6.5rem 1fr; align-items: center; gap: 0.4rem 0.3rem; }
-  .ei-c { display: block; }
-  .ei-c::before { content: attr(data-h); }
-  .ei-box > .ei-ios { display: none; }
-  .ei-jira { grid-area: 1 / 1; } .ei-c1 { grid-area: 1 / 2; } .ei-iap { grid-area: 1 / 3; } .ei-discord { grid-area: 1 / 5; }
-  .ei-c5 { grid-area: 2 / 1; } .ei-c2 { grid-area: 2 / 3; } .ei-c4 { grid-area: 2 / 5; }
-  .ei-dispatcher { grid-area: 3 / 1; } .ei-maestro { grid-area: 3 / 3; } .ei-bot { grid-area: 3 / 5; }
-  .ei-c3 { grid-area: 3 / 4; }
-  .ei-c6 { grid-area: 4 / 1; } .ei-c10 { grid-area: 4 / 2; } .ei-c8 { grid-area: 4 / 3; }
-  .ei-job { grid-area: 5 / 1; } .ei-c7 { grid-area: 5 / 2; } .ei-github { grid-area: 5 / 3; } .ei-c9 { grid-area: 5 / 4; } .ei-staging { grid-area: 5 / 5; }
-  .ei-c11 { grid-area: 6 / 1; } .ei-c12 { grid-area: 6 / 2; }
-  .ei-bifrost { grid-area: 7 / 1; } .ei-gcs { grid-area: 7 / 3; } .ei-infisical { grid-area: 7 / 5; }
-  .es-backlog { grid-area: 1 / 1; } .es-a1 { grid-area: 1 / 2; } .es-todo { grid-area: 1 / 3; } .es-a2 { grid-area: 1 / 4; } .es-progress { grid-area: 1 / 5; }
-  .es-a3 { grid-area: 2 / 5; } .es-d1 { grid-area: 2 / 3; } .es-d2 { grid-area: 2 / 4; }
-  .es-done { grid-area: 3 / 1; } .es-a5 { grid-area: 3 / 2; } .es-homol { grid-area: 3 / 3; } .es-a4 { grid-area: 3 / 4; } .es-aguard { grid-area: 3 / 5; }
-  .es-d3 { grid-area: 4 / 3; } .es-blocked { grid-area: 5 / 3; } .es-canceled { grid-area: 5 / 1; }
-  .ei-est .ei-red .ei-ends { position: static; width: auto; height: auto; clip: auto; white-space: normal; overflow: visible; display: none; }
-}
-
-/* Linha do tempo da SISG-1181 */
-.ei-tl { margin: 1.5rem 0; --ei-line: color-mix(in srgb, currentColor 70%, transparent); }
-.ei-tl h4 { margin: 0 0 0.8rem; font-size: 0.95rem; }
-.ei-axis { position: relative; height: 1.1rem; font-size: 0.72rem; opacity: 0.8; }
-.ei-axis span { position: absolute; transform: translateX(-50%); }
-.ei-track { display: flex; height: 2.4rem; border: 1px solid var(--ei-line); }
-.ei-track div { min-width: 0; overflow: hidden; font-size: 0.7rem; line-height: 1.15; text-align: center; display: flex; align-items: center; justify-content: center; border-left: 1px solid var(--ei-line); background: color-mix(in srgb, currentColor 8%, transparent); }
-.ei-track div.ei-gap { background: none; border-left: 0; }
-.ei-track div.ei-s2 { background: color-mix(in srgb, currentColor 20%, transparent); }
-.ei-track div.ei-ret { background: color-mix(in srgb, var(--ei-red) 30%, transparent); border-left: 2px solid var(--ei-red); }
+.ei-rd { color: var(--ei-r); }
+.ei-note { font-size: 0.85rem; margin-top: 0.6rem; }
+.ei-tit { margin: 0 0 0.8rem; font-size: 0.95rem; font-weight: 600; }
 .ei-lane { margin-top: 0.9rem; }
-.ei-lane b { display: block; font-size: 0.85rem; }
+.ei-lane b { display: block; font-size: 0.9rem; }
 .ei-lane ul { margin: 0.2rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; }
-.ei-lane .ei-rd { font-weight: 600; }
-.ei-axis, .ei-track { margin-left: 1rem; margin-right: 1rem; }
+@container (min-width: 600px) {
+  .ei-svg { display: block; }
+  .ei-grid, .ei-note, .ei-tit, .ei-lane { display: none; }
+}
