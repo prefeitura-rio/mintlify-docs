@@ -25,7 +25,34 @@ esteira-bot: eventos do Maestro -> Discord (#esteira, #precisa-de-voce, #inciden
 
 ## As peças
 
-![Diagrama da arquitetura da esteira: Jira, It's a Plan, Maestro, dispatcher, Jobs dos agentes e bot do Discord](/images/esteira-iplan/arquitetura.svg)
+<div className="ei-fig" role="group" aria-label="Arquitetura da esteira: Jira, Maestro, Dispatcher e demais peças, com as ligações entre elas">
+  <div className="ei-grid">
+    <div className="ei-box ei-jira ei-ext"><b>Jira</b><span>fonte da verdade das demandas</span></div>
+    <div className="ei-c ei-c1" data-h="→" data-v="↓"><span className="ei-lbl">esteira-jira, todo dia</span><span className="ei-ends">Jira para It's a Plan</span></div>
+    <div className="ei-box ei-iap"><b>It's a Plan</b><span>issues, campos tipados, comentários e runs de agentes</span></div>
+    <div className="ei-c ei-c2" data-h="↕" data-v="↕"><span className="ei-lbl">lê o board, grava campos</span><span className="ei-ends">It's a Plan e Maestro, nos dois sentidos</span></div>
+    <div className="ei-box ei-maestro ei-main"><b>Maestro</b><span>fila, merge, deploy e validação</span><span>Python, ciclo de 20 s</span></div>
+    <div className="ei-c ei-c3" data-h="→" data-v="↓"><span className="ei-lbl">eventos</span><span className="ei-ends">Maestro para esteira-bot; ligação tracejada sem rótulo de esteira-bot para Maestro</span></div>
+    <div className="ei-box ei-bot"><b>esteira-bot</b><span>transforma eventos em mensagens e botões</span></div>
+    <div className="ei-c ei-c4" data-h="↕" data-v="↕"><span className="ei-lbl">mensagens e cliques</span><span className="ei-ends">esteira-bot e Discord, nos dois sentidos</span></div>
+    <div className="ei-box ei-discord ei-ext"><b>Discord</b><span>pessoas: botões, comandos e canais</span></div>
+    <div className="ei-c ei-c5" data-h="↓" data-v="↓"><span className="ei-lbl">run delegado</span><span className="ei-ends">It's a Plan para Dispatcher</span></div>
+    <div className="ei-box ei-dispatcher"><b>Dispatcher</b><span>recebe o run delegado e cria um Job por execução</span></div>
+    <div className="ei-c ei-c6" data-h="↓" data-v="↓"><span className="ei-lbl">cria o Job</span><span className="ei-ends">Dispatcher para Job efêmero</span></div>
+    <div className="ei-box ei-job"><b>Job efêmero (gVisor)</b><span>guarda: clona, retoma sessão, roda o opencode e confere o desfecho</span><span>= o agente trabalhando</span></div>
+    <div className="ei-c ei-c7" data-h="→" data-v="↓"><span className="ei-lbl">abre o PR</span><span className="ei-ends">Job efêmero para GitHub</span></div>
+    <div className="ei-box ei-github"><b>GitHub</b><span>PRs, CI, merge e artefatos de deploy</span></div>
+    <div className="ei-c ei-c8" data-h="↕" data-v="↕"><span className="ei-lbl">checks, revisão, merge</span><span className="ei-ends">Maestro e GitHub, nos dois sentidos</span></div>
+    <div className="ei-c ei-c9" data-h="→" data-v="↓"><span className="ei-lbl">main</span><span className="ei-ends">GitHub para Staging (Flux)</span></div>
+    <div className="ei-box ei-staging"><b>Staging (Flux)</b><span>deploy-staging publica; o Flux aplica no GKE</span></div>
+    <div className="ei-c ei-c10 ei-dash" data-h="↑" data-v="↑"><span className="ei-lbl">o agente lê e grava no It's a Plan</span><span className="ei-ends">Job efêmero e It's a Plan (tracejada)</span></div>
+    <div className="ei-c ei-c11" data-h="↕" data-v="↕"><span className="ei-ends">Job efêmero e Bifrost, nos dois sentidos</span></div>
+    <div className="ei-box ei-bifrost ei-ext"><b>Bifrost</b><span>modelos de IA e teto de gasto</span></div>
+    <div className="ei-c ei-c12 ei-dash" data-h="↔" data-v="↕"><span className="ei-ends">Job efêmero e GCS, nos dois sentidos (tracejada)</span></div>
+    <div className="ei-box ei-gcs ei-ext"><b>GCS</b><span>sessões dos agentes</span></div>
+    <div className="ei-box ei-infisical ei-ext"><b>Infisical</b><span>segredos (só nomes aqui)</span></div>
+  </div>
+</div>
 
 *Figura 1. Peças da esteira e o caminho entre elas.*
 

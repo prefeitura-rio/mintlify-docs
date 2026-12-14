@@ -1,0 +1,26 @@
+/* Diagrama "As peças" (esteira-iplan/visao-geral). Sem cor própria: tudo herda do tema. */
+.ei-fig { margin: 1.5rem 0; padding: 0; }
+.ei-grid { display: flex; flex-direction: column; gap: 0.5rem; }
+.ei-box { border: 1.5px solid color-mix(in srgb, currentColor 70%, transparent); padding: 0.6rem 0.8rem; text-align: center; }
+.ei-box b { display: block; font-size: 0.95rem; }
+.ei-box span { display: block; font-size: 0.8rem; opacity: 0.75; }
+.ei-box.ei-main { border-width: 3px; border-color: currentColor; }
+.ei-box.ei-ext { border-style: dashed; }
+.ei-c { font-size: 0.78rem; text-align: center; opacity: 0.85; line-height: 1.3; padding: 0.15rem 0.4rem; }
+.ei-c::before { content: attr(data-v); display: block; font-size: 1.1rem; line-height: 1; }
+.ei-c.ei-dash { border-left: 1px dashed color-mix(in srgb, currentColor 70%, transparent); }
+.ei-ends { display: block; opacity: 0.7; }
+.ei-lbl { display: block; font-weight: 600; }
+@media (min-width: 1100px) {
+  .ei-grid { display: grid; grid-template-columns: 1fr 7.5rem 1fr 7.5rem 1fr; grid-auto-rows: auto; align-items: center; gap: 0.4rem 0.3rem; }
+  .ei-c::before { content: attr(data-h); }
+  .ei-ends { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .ei-jira { grid-area: 1 / 1; } .ei-c1 { grid-area: 1 / 2; } .ei-iap { grid-area: 1 / 3; } .ei-discord { grid-area: 1 / 5; }
+  .ei-c5 { grid-area: 2 / 1; } .ei-c2 { grid-area: 2 / 3; } .ei-c4 { grid-area: 2 / 5; }
+  .ei-dispatcher { grid-area: 3 / 1; } .ei-maestro { grid-area: 3 / 3; } .ei-bot { grid-area: 3 / 5; }
+  .ei-c3 { grid-area: 3 / 4; }
+  .ei-c6 { grid-area: 4 / 1; } .ei-c10 { grid-area: 4 / 2; } .ei-c8 { grid-area: 4 / 3; }
+  .ei-job { grid-area: 5 / 1; } .ei-c7 { grid-area: 5 / 2; } .ei-github { grid-area: 5 / 3; } .ei-c9 { grid-area: 5 / 4; } .ei-staging { grid-area: 5 / 5; }
+  .ei-c11 { grid-area: 6 / 1; } .ei-c12 { grid-area: 6 / 2; }
+  .ei-bifrost { grid-area: 7 / 1; } .ei-gcs { grid-area: 7 / 3; } .ei-infisical { grid-area: 7 / 5; }
+}
