@@ -1,10 +1,8 @@
 ---
 title: "Fila e delegação"
-description: "Como uma issue sai do Backlog, chega ao Todo, é entregue a um executor e é retomada ou estacionada. Cobre as pausas, a drenagem e o disjuntor."
+description: "Do Backlog ao executor: elegibilidade, afinidade, tetos, retomada e bloqueio."
 noindex: true
 ---
-
-> Uso restrito. Este capítulo descreve o funcionamento interno da esteira. Nomes de variáveis de ambiente aparecem; valores de segredos nunca.
 
 Esta parte descreve, com os números do código, como uma issue sai do Backlog, chega à Todo, é entregue a um executor, é retomada quando a execução morre, é estacionada quando bloqueia e como as pausas, a drenagem e o disjuntor seguram tudo isso. A fonte é o Maestro (pacote `maestro/`), conferido contra `docs/contrato.md` (§5.2, §5.3 e §5.6) e `config/raias.json`. Onde os dois divergem, há um `> Atenção:`.
 
@@ -726,9 +724,3 @@ Campos de raia que a fila usa, com dois exemplos reais de `config/raias.json`:
 | Executores ativos hoje | 10 ativos, 14 pausados desde 09/12/2026 | estado de execução (controle no banco), não está no repositório |
 
 Não está claro, no código lido, em que canal cai o `notice` de abertura do disjuntor ou da drenagem além do `resumo` (o bot manda todo `notice` para lá, silencioso); e não está claro quantos executores estão pausados neste momento (só o `/executores` mostra).
-
-## Ver também
-
-- [Merge, trem, deploy e validação](/esteira-iplan/merge-trem-deploy-validacao): o passo seguinte da issue
-- [Vigias, saúde e incidentes](/esteira-iplan/vigias-saude-incidentes): o que segura a fila sozinho
-- [O bot do Discord](/esteira-iplan/bot-do-discord): pausar e drenar

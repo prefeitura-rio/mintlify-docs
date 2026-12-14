@@ -1,10 +1,8 @@
 ---
 title: "Contrato com o It's a Plan"
-description: "O contrato entre a esteira e o It's a Plan: campos, colunas, labels, comentários, caixa Precisa de você, Jira e API."
+description: "Campos, colunas, labels, comentários, Precisa de você, Jira e API."
 noindex: true
 ---
-
-> Uso restrito. Este capítulo descreve o funcionamento interno da esteira. Nomes de variáveis de ambiente aparecem; valores de segredos nunca.
 
 A esteira separa duas coisas. O **estado de máquina** vive em campos tipados, colunas e labels do It's a Plan. A **narrativa para pessoas** vive em comentários com título fixo. O Maestro (o programa determinístico, sem IA, que move as issues) lê os campos, as colunas e as labels. Ele não interpreta comentário nenhum, com poucas exceções que estão listadas na seção 4.
 
@@ -46,144 +44,31 @@ Campos `select` são gravados por **id de opção** (o agente lê os ids em `get
 
 Legenda de "quem": *executor* inclui o integrador, que grava os mesmos campos na entrega. *guarda* é o programa que envolve cada execução de agente. *Maestro* é o programa determinístico.
 
-- **`Risco`**
-  - Tipo: select: `Baixo`, `Normal`, `Alto`
-  - Quem preenche: executor
-  - Quando: junto com o comentário `Plano — KEY`
-  - Regra de validade: obrigatório na entrega; define quais provas se exigem e se a decisão automática vale (nunca com `Alto`)
-  - Exemplo: `Normal`
-- **`PR`**
-  - Tipo: url
-  - Quem preenche: executor
-  - Quando: antes de publicar `Entrega — KEY`
-  - Regra de validade: PR aberto, **não draft**, do **repositório da raia**; URL de PR de outro repositório é recusada. Numa revalidação de merge existente pode ser PR já mergeado
-  - Exemplo: `https://github.com/prefeitura-rio/nota-carioca-v2/pull/512`
-- **`Revisão 6.1`**
-  - Tipo: select: `APROVADO`, `REPROVADO`
-  - Quem preenche: revisor 6.1 (subagente do executor)
-  - Quando: junto com `Revisão — KEY`
-  - Regra de validade: só `APROVADO` com `SHA revisado` igual ao head do PR (ou head que só acrescenta merges automáticos da branch da raia) vale
-  - Exemplo: `APROVADO`
-- **`SHA revisado`**
-  - Tipo: text
-  - Quem preenche: revisor 6.1
-  - Quando: junto com `Revisão — KEY`
-  - Regra de validade: 40 hex do head revisado. O Maestro normaliza (sem crase nem espaço, minúsculo, ≥ 7 hex) antes de comparar
-  - Exemplo: `3f2a9c0d…` (40 caracteres)
-- **`Validação 6.2`**
-  - Tipo: select: `APROVADO`, `REPROVADO`, `INCONCLUSIVO`
-  - Quem preenche: validador
-  - Quando: junto com `Validação de Staging — KEY`
-  - Regra de validade: o Maestro **limpa** os três campos 6.2 antes de acionar o validador; só aceita o veredito gravado depois
-  - Exemplo: `APROVADO`
-- **`Classificação 6.2`**
-  - Tipo: select: `regressão`, `critério`, `inconclusivo`
-  - Quem preenche: validador
-  - Quando: só se `REPROVADO` ou `INCONCLUSIVO`
-  - Regra de validade: vazio quando aprovado. `regressão` provoca revert do merge; `critério` não
-  - Exemplo: `critério`
-- **`SHA validado`**
-  - Tipo: text
-  - Quem preenche: validador
-  - Quando: junto com `Validação de Staging — KEY`
-  - Regra de validade: tem de ser igual ao SHA implantado (do último `Homologação — KEY`); execução do validador terminada; autor da alteração = o validador acionado, quando o feed registra
-  - Exemplo: `3f2a9c0d…`
-- **`Tipo de bloqueio`**
-  - Tipo: select: `passageiro`, `dependência`, `decisão humana`, `validação inconclusiva`
-  - Quem preenche: executor; o Maestro grava `validação inconclusiva`
-  - Quando: toda vez que aplica `Bloqueio` ou `Parado`
-  - Regra de validade: exigido pela guarda na saída de um executor bloqueado
-  - Exemplo: `decisão humana`
-- **`Depende de`**
-  - Tipo: text
-  - Quem preenche: executor
-  - Quando: com `Tipo de bloqueio = dependência` quando a bloqueadora é de outro projeto
-  - Regra de validade: KEYs separadas por vírgula, `;` ou espaço
-  - Exemplo: `OPS-11, DEV-3`
-- **`Pergunta`**
-  - Tipo: text
-  - Quem preenche: executor
-  - Quando: com `decisão humana`
-  - Regra de validade: uma pergunta objetiva; o Maestro tira crase e negrito e corta em 500 caracteres
-  - Exemplo: `Manter o campo antigo por uma versão?`
-- **`Opções`**
-  - Tipo: markdown
-  - Quem preenche: executor
-  - Quando: com `decisão humana`
-  - Regra de validade: de 2 a 8 linhas, uma por opção, `- Rótulo — consequência`; a **primeira é a recomendada**
-  - Exemplo: ver exemplo abaixo
-- **`Plano de infra`**
-  - Tipo: markdown
-  - Quem preenche: executor
-  - Quando: antes da entrega na raia Terraform
-  - Regra de validade: sem ele o Maestro devolve a entrega; cada endereço destruído ou recriado vai literal
-  - Exemplo: `helm_release.valkey["staging"]`
-- **`Resposta humana`**
-  - Tipo: markdown
-  - Quem preenche: **só o Maestro**
-  - Quando: quando uma pessoa responde (ou a política da opção recomendada)
-  - Regra de validade: nunca gravada por agente; é limpa no desbloqueio, salvo quando o desbloqueio é a própria resposta
-  - Exemplo: `Quem: Ana (discord:…)` / `Opção: …` / `Texto: —`
-- **`Sessão do executor`**
-  - Tipo: text
-  - Quem preenche: guarda
-  - Quando: automático
-  - Regra de validade: `ses_…`, usado para retomar a mesma sessão
-  - Exemplo: `ses_2c1f…`
-- **`Guarda`**
-  - Tipo: text
-  - Quem preenche: guarda
-  - Quando: automático
-  - Regra de validade: `<agente> <versão> <ISO-8601>`
-  - Exemplo: `esteira-executor-3 1.42.0 2026-12-08T14:03:11Z`
-- **`Esteira`**
-  - Tipo: select: `na fila`, `CI da fila`, `pronta`, `deploy`, `aguardando cluster`, `plano`, `aguardando aplicação`, `aplicando`, `validação`, `aprovada`, `devolvida`, `parada`
-  - Quem preenche: **só o Maestro**
-  - Quando: a cada transição da esteira (reescrito a cada tick enquanto divergir)
-  - Regra de validade: espelho da fase do item; ver seção 3.3
-  - Exemplo: `validação`
-- **`Jira`**
-  - Tipo: url
-  - Quem preenche: agente `esteira-jira`
-  - Quando: na criação da issue
-  - Regra de validade: sem este campo o Maestro não devolve nada ao Jira
-  - Exemplo: `https://iplanrio-pcrj.atlassian.net/browse/NFSE-123`
-- **`Release`**
-  - Tipo: select: `preparando`, `aguardando confirmação`, `publicando`, `em produção`, `falhou`, `rollback`, `revertida`, `cancelada`, `nada a publicar`
-  - Quem preenche: agente `esteira-release`
-  - Quando: a cada fase da issue de release
-  - Regra de validade: tem de ser coerente com a coluna (ver nota)
-  - Exemplo: `publicando`
-- **`Versões da release`**
-  - Tipo: markdown
-  - Quem preenche: `esteira-release`
-  - Quando: junto com `Plano de release — KEY`
-  - Regra de validade: uma linha por raia
-  - Exemplo: `- nota-carioca-v2: v1.4.0 (a1b2c3d4e5f6)`
-- **`Runs de produção`**
-  - Tipo: markdown
-  - Quem preenche: `esteira-release`
-  - Quando: ao achar o run de produção de cada raia
-  - Regra de validade: um link por raia
-  - Exemplo: link do run do GitHub Actions
-- **`Versão de produção`**
-  - Tipo: text
-  - Quem preenche: `esteira-release`
-  - Quando: nas issues entregues, ao fechar a release
-  - Regra de validade: `<raia> v<X.Y.Z>`
-  - Exemplo: `nota-carioca-v2 v1.4.0`
-- **`Domínio` (NOTA)**
-  - Tipo: select, 24 opções
-  - Quem preenche: curador (grava direto), QA ao criar a issue; o executor corrige no `Plano`
-  - Quando: na criação e na curadoria
-  - Regra de validade: uma especificação de `docs/paridade/<domínio>.md` ou `transversal` (mais de um domínio, ou nenhum). **O Maestro limita as issues do mesmo domínio em andamento** (`dominioMax`, 3 na raia Nota Carioca v2)
-  - Exemplo: `emissao-nfse`
-- **`Domínio` (SISG)**
-  - Tipo: select, 24 opções próprias do SISGEN
-  - Quem preenche: idem
-  - Quando: idem
-  - Regra de validade: só no projeto `SISG`; o mesmo nome em dois projetos nunca se cruza
-  - Exemplo: `precos`
+| Campo | Tipo | Quem preenche | Quando | Regra de validade | Exemplo |
+|---|---|---|---|---|---|
+| `Risco` | select: `Baixo`, `Normal`, `Alto` | executor | junto com o comentário `Plano — KEY` | obrigatório na entrega; define quais provas se exigem e se a decisão automática vale (nunca com `Alto`) | `Normal` |
+| `PR` | url | executor | antes de publicar `Entrega — KEY` | PR aberto, **não draft**, do **repositório da raia**; URL de PR de outro repositório é recusada. Numa revalidação de merge existente pode ser PR já mergeado | `https://github.com/prefeitura-rio/nota-carioca-v2/pull/512` |
+| `Revisão 6.1` | select: `APROVADO`, `REPROVADO` | revisor 6.1 (subagente do executor) | junto com `Revisão — KEY` | só `APROVADO` com `SHA revisado` igual ao head do PR (ou head que só acrescenta merges automáticos da branch da raia) vale | `APROVADO` |
+| `SHA revisado` | text | revisor 6.1 | junto com `Revisão — KEY` | 40 hex do head revisado. O Maestro normaliza (sem crase nem espaço, minúsculo, ≥ 7 hex) antes de comparar | `3f2a9c0d…` (40 caracteres) |
+| `Validação 6.2` | select: `APROVADO`, `REPROVADO`, `INCONCLUSIVO` | validador | junto com `Validação de Staging — KEY` | o Maestro **limpa** os três campos 6.2 antes de acionar o validador; só aceita o veredito gravado depois | `APROVADO` |
+| `Classificação 6.2` | select: `regressão`, `critério`, `inconclusivo` | validador | só se `REPROVADO` ou `INCONCLUSIVO` | vazio quando aprovado. `regressão` provoca revert do merge; `critério` não | `critério` |
+| `SHA validado` | text | validador | junto com `Validação de Staging — KEY` | tem de ser igual ao SHA implantado (do último `Homologação — KEY`); execução do validador terminada; autor da alteração = o validador acionado, quando o feed registra | `3f2a9c0d…` |
+| `Tipo de bloqueio` | select: `passageiro`, `dependência`, `decisão humana`, `validação inconclusiva` | executor; o Maestro grava `validação inconclusiva` | toda vez que aplica `Bloqueio` ou `Parado` | exigido pela guarda na saída de um executor bloqueado | `decisão humana` |
+| `Depende de` | text | executor | com `Tipo de bloqueio = dependência` quando a bloqueadora é de outro projeto | KEYs separadas por vírgula, `;` ou espaço | `OPS-11, DEV-3` |
+| `Pergunta` | text | executor | com `decisão humana` | uma pergunta objetiva; o Maestro tira crase e negrito e corta em 500 caracteres | `Manter o campo antigo por uma versão?` |
+| `Opções` | markdown | executor | com `decisão humana` | de 2 a 8 linhas, uma por opção, `- Rótulo — consequência`; a **primeira é a recomendada** | ver exemplo abaixo |
+| `Plano de infra` | markdown | executor | antes da entrega na raia Terraform | sem ele o Maestro devolve a entrega; cada endereço destruído ou recriado vai literal | `helm_release.valkey["staging"]` |
+| `Resposta humana` | markdown | **só o Maestro** | quando uma pessoa responde (ou a política da opção recomendada) | nunca gravada por agente; é limpa no desbloqueio, salvo quando o desbloqueio é a própria resposta | `Quem: Ana (discord:…)` / `Opção: …` / `Texto: —` |
+| `Sessão do executor` | text | guarda | automático | `ses_…`, usado para retomar a mesma sessão | `ses_2c1f…` |
+| `Guarda` | text | guarda | automático | `<agente> <versão> <ISO-8601>` | `esteira-executor-3 1.42.0 2026-12-08T14:03:11Z` |
+| `Esteira` | select: `na fila`, `CI da fila`, `pronta`, `deploy`, `aguardando cluster`, `plano`, `aguardando aplicação`, `aplicando`, `validação`, `aprovada`, `devolvida`, `parada` | **só o Maestro** | a cada transição da esteira (reescrito a cada tick enquanto divergir) | espelho da fase do item; ver seção 3.3 | `validação` |
+| `Jira` | url | agente `esteira-jira` | na criação da issue | sem este campo o Maestro não devolve nada ao Jira | `https://iplanrio-pcrj.atlassian.net/browse/NFSE-123` |
+| `Release` | select: `preparando`, `aguardando confirmação`, `publicando`, `em produção`, `falhou`, `rollback`, `revertida`, `cancelada`, `nada a publicar` | agente `esteira-release` | a cada fase da issue de release | tem de ser coerente com a coluna (ver nota) | `publicando` |
+| `Versões da release` | markdown | `esteira-release` | junto com `Plano de release — KEY` | uma linha por raia | `- nota-carioca-v2: v1.4.0 (a1b2c3d4e5f6)` |
+| `Runs de produção` | markdown | `esteira-release` | ao achar o run de produção de cada raia | um link por raia | link do run do GitHub Actions |
+| `Versão de produção` | text | `esteira-release` | nas issues entregues, ao fechar a release | `<raia> v<X.Y.Z>` | `nota-carioca-v2 v1.4.0` |
+| `Domínio` (NOTA) | select, 24 opções | curador (grava direto), QA ao criar a issue; o executor corrige no `Plano` | na criação e na curadoria | uma especificação de `docs/paridade/<domínio>.md` ou `transversal` (mais de um domínio, ou nenhum). **O Maestro limita as issues do mesmo domínio em andamento** (`dominioMax`, 3 na raia Nota Carioca v2) | `emissao-nfse` |
+| `Domínio` (SISG) | select, 24 opções próprias do SISGEN | idem | idem | só no projeto `SISG`; o mesmo nome em dois projetos nunca se cruza | `precos` |
 
 Exemplo de `Opções` (o rótulo vira o botão; a consequência vem depois do ` — `):
 
@@ -338,86 +223,24 @@ Todo comentário de agente começa por `Título — KEY` na primeira linha. A KE
 
 ### 4.1 Catálogo
 
-- **`Execução — KEY`**
-  - Quem publica: executor/integrador
-  - Quando: ao assumir ou retomar; editado para `entregue à esteira` ao entregar ou `encerrada` ao bloquear
-  - Tamanho: ≤ 6 linhas
-  - O Maestro/bot lê?: não
-- **`Plano — KEY`**
-  - Quem publica: executor
-  - Quando: antes de implementar; 1ª linha = `Risco: Baixo\|Normal\|Alto`
-  - Tamanho: ≤ 8 linhas
-  - O Maestro/bot lê?: não (o risco vale pelo campo)
-- **`Revisão — KEY`**
-  - Quem publica: revisor 6.1
-  - Quando: ao revisar
-  - Tamanho: ≤ 15 linhas
-  - O Maestro/bot lê?: não (valem os campos)
-- **`Entrega — KEY`**
-  - Quem publica: executor
-  - Quando: antes de mover para `Aguardando Homologação`
-  - Tamanho: ≤ 10 linhas
-  - O Maestro/bot lê?: não
-- **`Homologação — KEY`**
-  - Quem publica: **Maestro**
-  - Quando: cada passo da esteira
-  - Tamanho: ≤ 6 linhas
-  - O Maestro/bot lê?: não; é o registro da esteira para pessoas e agentes
-- **`Validação de Staging — KEY`**
-  - Quem publica: validador
-  - Quando: ao validar
-  - Tamanho: ≤ 15 linhas
-  - O Maestro/bot lê?: não (valem os campos). A guarda só aceita se os campos foram gravados nesta execução
-- **`Bloqueio — KEY` / `Parado — KEY`**
-  - Quem publica: executor/integrador; Maestro (`Parado`)
-  - Quando: ao bloquear
-  - Tamanho: ≤ 5 linhas
-  - O Maestro/bot lê?: **sim**, em parte: o texto é o contexto que aparece junto da pergunta no Discord e, sem `Depende de`, as KEYs citadas viram dependência
-- **`Integração — KEY`**
-  - Quem publica: integrador
-  - Quando: ao devolver aos executores um conflito não mecânico
-  - Tamanho: ≤ 6 linhas
-  - O Maestro/bot lê?: não
-- **`Decisão — KEY`**
-  - Quem publica: **Maestro**
-  - Quando: ao registrar resposta de pessoa, política automática ou cancelamento
-  - Tamanho: ≤ 4 linhas
-  - O Maestro/bot lê?: não
-- **`Retomada — KEY`**
-  - Quem publica: Maestro (devolve à fila); executor (retoma sessão)
-  - Quando: ao voltar à fila
-  - Tamanho: ≤ 3 linhas
-  - O Maestro/bot lê?: não
-- **`Já resolvida — KEY`**
-  - Quem publica: executor
-  - Quando: issue já resolvida na branch e em staging
-  - Tamanho: ≤ 8 linhas
-  - O Maestro/bot lê?: não; o Maestro vê a issue em `Done` sem passar pela esteira e avisa o Jira
-- **`Pergunta — KEY`**
-  - Quem publica: **só o QA (e a sentinela)**
-  - Quando: em relato, quando falta decisão que a investigação não resolve
-  - Tamanho: ver abaixo
-  - O Maestro/bot lê?: **sim: o bot** vira botões
-- **`Conclusão — KEY`**
-  - Quem publica: QA
-  - Quando: fim do relato
-  - Tamanho: ≤ 8 linhas
-  - O Maestro/bot lê?: não; é repassada à thread do Discord
-- **`Aguardando raia — KEY`**
-  - Quem publica: QA ou `esteira-jira`
-  - Quando: repositório da organização sem raia
-  - Tamanho: ≤ 3 linhas
-  - O Maestro/bot lê?: não
-- **`Raia criada — KEY`**
-  - Quem publica: Maestro
-  - Quando: quando a `Nova raia` chega a `Done`
-  - Tamanho: curto
-  - O Maestro/bot lê?: não
-- **`Plano Terraform — KEY`, `Plano de release — KEY`, `Release — KEY`**
-  - Quem publica: Maestro / agente de release
-  - Quando: raias Terraform e release
-  - Tamanho: —
-  - O Maestro/bot lê?: não (a release é acompanhada pelo campo `Release`)
+| Comentário | Quem publica | Quando | Tamanho | O Maestro/bot lê? |
+|---|---|---|---|---|
+| `Execução — KEY` | executor/integrador | ao assumir ou retomar; editado para `entregue à esteira` ao entregar ou `encerrada` ao bloquear | ≤ 6 linhas | não |
+| `Plano — KEY` | executor | antes de implementar; 1ª linha = `Risco: Baixo\|Normal\|Alto` | ≤ 8 linhas | não (o risco vale pelo campo) |
+| `Revisão — KEY` | revisor 6.1 | ao revisar | ≤ 15 linhas | não (valem os campos) |
+| `Entrega — KEY` | executor | antes de mover para `Aguardando Homologação` | ≤ 10 linhas | não |
+| `Homologação — KEY` | **Maestro** | cada passo da esteira | ≤ 6 linhas | não; é o registro da esteira para pessoas e agentes |
+| `Validação de Staging — KEY` | validador | ao validar | ≤ 15 linhas | não (valem os campos). A guarda só aceita se os campos foram gravados nesta execução |
+| `Bloqueio — KEY` / `Parado — KEY` | executor/integrador; Maestro (`Parado`) | ao bloquear | ≤ 5 linhas | **sim**, em parte: o texto é o contexto que aparece junto da pergunta no Discord e, sem `Depende de`, as KEYs citadas viram dependência |
+| `Integração — KEY` | integrador | ao devolver aos executores um conflito não mecânico | ≤ 6 linhas | não |
+| `Decisão — KEY` | **Maestro** | ao registrar resposta de pessoa, política automática ou cancelamento | ≤ 4 linhas | não |
+| `Retomada — KEY` | Maestro (devolve à fila); executor (retoma sessão) | ao voltar à fila | ≤ 3 linhas | não |
+| `Já resolvida — KEY` | executor | issue já resolvida na branch e em staging | ≤ 8 linhas | não; o Maestro vê a issue em `Done` sem passar pela esteira e avisa o Jira |
+| `Pergunta — KEY` | **só o QA (e a sentinela)** | em relato, quando falta decisão que a investigação não resolve | ver abaixo | **sim: o bot** vira botões |
+| `Conclusão — KEY` | QA | fim do relato | ≤ 8 linhas | não; é repassada à thread do Discord |
+| `Aguardando raia — KEY` | QA ou `esteira-jira` | repositório da organização sem raia | ≤ 3 linhas | não |
+| `Raia criada — KEY` | Maestro | quando a `Nova raia` chega a `Done` | curto | não |
+| `Plano Terraform — KEY`, `Plano de release — KEY`, `Release — KEY` | Maestro / agente de release | raias Terraform e release | — | não (a release é acompanhada pelo campo `Release`) |
 
 Os textos fixos de ciclo (execução, plano, revisão, entrega) nascem no protocolo dos agentes. Os que o Maestro escreve nascem no código.
 
@@ -575,81 +398,23 @@ A caixa é o conjunto de **itens** que exigem pessoa. Cada item tem um id estáv
 
 Os botões chegam ao Maestro por `POST /actions` (`action`, `arg`, `by`). O bot manda `by = discord:<id>:<nome>`.
 
-- **(uma opção da pergunta)**
-  - `action`: `answer`
-  - Argumento: `KEY:<versão>:<n>`
-  - O que o Maestro faz: grava `Resposta humana`, publica `Decisão — KEY`, tira `Bloqueio`/`Parado`, limpa campos do bloqueio, publica `Retomada — KEY` e move para `Todo` na hora
-  - Erros: 409 se a issue não está bloqueada ou a versão mudou; 400 se a opção não existe
-- **Responder**
-  - `action`: `reply`
-  - Argumento: `KEY:<versão>`
-  - O que o Maestro faz: o bot abre um formulário de texto; ao enviar chama `answer` com `text` (até 4000 caracteres)
-  - Erros: idem
-- **Usar o comentário como resposta**
-  - `action`: `use_comment`
-  - Argumento: `KEY:<versão>:<id do comentário>`
-  - O que o Maestro faz: o comentário mais recente de **pessoa**, posterior ao bloqueio, vira a resposta, com a nota `(Comentário de <autor> na issue, usado como resposta por <quem>.)`
-  - Erros: 409 se já há comentário mais novo; 400 se vazio
-- **Manter**
-  - `action`: `keep`
-  - Argumento: `KEY`
-  - O que o Maestro faz: a issue continua bloqueada e o item some até algo mudar (tipo, labels ou novo comentário)
-  - Erros: —
-- **Cancelar issue**
-  - `action`: `cancel_issue`
-  - Argumento: `KEY` (o bot pede **confirmação** antes)
-  - O que o Maestro faz: publica `Decisão — KEY` (`Cancelar a issue`), move para `Canceled`, limpa bloqueio e resolve itens
-  - Erros: 409 se já concluída/cancelada ou está na esteira
-- **Reenfileirar**
-  - `action`: `requeue`
-  - Argumento: `KEY`
-  - O que o Maestro faz: volta à `Todo` sem delegate e sem labels de parada; zera marcas (`manual`, `parked`, `kept`); resolve itens
-  - Erros: 409 se concluída/cancelada ou na esteira
-- **Revalidar**
-  - `action`: `revalidate`
-  - Argumento: `KEY`
-  - O que o Maestro faz: a issue volta a `Homologação` sem labels de bloqueio; o validador é acionado quando a main da raia estiver livre
-  - Erros: 409 se concluída ou na esteira
-- **Ciente**
-  - `action`: `ack`
-  - Argumento: id do item
-  - O que o Maestro faz: resolve o item e o segura fechado enquanto a mesma condição durar (até 24 h)
-  - Erros: —
-- **Liberar (executor)**
-  - `action`: `unsuspend`
-  - Argumento: `<agente>`
-  - O que o Maestro faz: tira a suspensão e apaga os bloqueios contados
-  - Erros: 404 se o agente não existe
-- **Retomar**
-  - `action`: `resume_esteira`
-  - Argumento: `<raia>`
-  - O que o Maestro faz: retoma a esteira da raia; o item `parada` volta à fase em que o disjuntor agiu, com prazos novos
-  - Erros: 400 sem raia; 404 raia inativa
-- **Liberar (raia)**
-  - `action`: `release_esteira`
-  - Argumento: `<raia>`
-  - O que o Maestro faz: esquece o item `parada`; a issue fica onde está para decisão humana; **a pausa continua**
-  - Erros: 400 sem raia
-- **↩ Devolver ao executor**
-  - `action`: `give_back_tf`
-  - Argumento: `<raia>`
-  - O que o Maestro faz: Terraform: devolve a correção ao executor com o erro e retoma a esteira
-  - Erros: 409 se a raia não parou por falha de aplicação
-- **Aprovar plano /  Rejeitar**
-  - `action`: `apply_tf` / `reject_tf`
-  - Argumento: `KEY`
-  - O que o Maestro faz: só **registram o pedido**; o próximo tick executa. Exigem também usuário de `admins`
-  - Erros: 409 se não está em `aguardando_apply` ou a esteira está pausada (aplicar)
-- **Liberar agora**
-  - `action`: `breaker_reset`
-  - Argumento: —
-  - O que o Maestro faz: fecha o disjuntor de orçamento
-  - Erros: —
-- **Aprovar atualização / Agora não**
-  - `action`: `itsaplan_aprovar` / `itsaplan_adiar`
-  - Argumento: `<versão>`
-  - O que o Maestro faz: só registram a decisão; o próximo tick aplica ou fecha o PR
-  - Erros: 409 versão diferente, sem pedido, ou já decidido
+| Botão (rótulo) | `action` | Argumento | O que o Maestro faz | Erros |
+|---|---|---|---|---|
+| (uma opção da pergunta) | `answer` | `KEY:<versão>:<n>` | grava `Resposta humana`, publica `Decisão — KEY`, tira `Bloqueio`/`Parado`, limpa campos do bloqueio, publica `Retomada — KEY` e move para `Todo` na hora | 409 se a issue não está bloqueada ou a versão mudou; 400 se a opção não existe |
+|  Responder | `reply` | `KEY:<versão>` | o bot abre um formulário de texto; ao enviar chama `answer` com `text` (até 4000 caracteres) | idem |
+|  Usar o comentário como resposta | `use_comment` | `KEY:<versão>:<id do comentário>` | o comentário mais recente de **pessoa**, posterior ao bloqueio, vira a resposta, com a nota `(Comentário de <autor> na issue, usado como resposta por <quem>.)` | 409 se já há comentário mais novo; 400 se vazio |
+| Manter | `keep` | `KEY` | a issue continua bloqueada e o item some até algo mudar (tipo, labels ou novo comentário) | — |
+|  Cancelar issue | `cancel_issue` | `KEY` (o bot pede **confirmação** antes) | publica `Decisão — KEY` (`Cancelar a issue`), move para `Canceled`, limpa bloqueio e resolve itens | 409 se já concluída/cancelada ou está na esteira |
+| Reenfileirar | `requeue` | `KEY` | volta à `Todo` sem delegate e sem labels de parada; zera marcas (`manual`, `parked`, `kept`); resolve itens | 409 se concluída/cancelada ou na esteira |
+| Revalidar | `revalidate` | `KEY` | a issue volta a `Homologação` sem labels de bloqueio; o validador é acionado quando a main da raia estiver livre | 409 se concluída ou na esteira |
+| Ciente | `ack` | id do item | resolve o item e o segura fechado enquanto a mesma condição durar (até 24 h) | — |
+| Liberar (executor) | `unsuspend` | `<agente>` | tira a suspensão e apaga os bloqueios contados | 404 se o agente não existe |
+| Retomar | `resume_esteira` | `<raia>` | retoma a esteira da raia; o item `parada` volta à fase em que o disjuntor agiu, com prazos novos | 400 sem raia; 404 raia inativa |
+| Liberar (raia) | `release_esteira` | `<raia>` | esquece o item `parada`; a issue fica onde está para decisão humana; **a pausa continua** | 400 sem raia |
+| ↩ Devolver ao executor | `give_back_tf` | `<raia>` | Terraform: devolve a correção ao executor com o erro e retoma a esteira | 409 se a raia não parou por falha de aplicação |
+|  Aprovar plano /  Rejeitar | `apply_tf` / `reject_tf` | `KEY` | só **registram o pedido**; o próximo tick executa. Exigem também usuário de `admins` | 409 se não está em `aguardando_apply` ou a esteira está pausada (aplicar) |
+| Liberar agora | `breaker_reset` | — | fecha o disjuntor de orçamento | — |
+|  Aprovar atualização / Agora não | `itsaplan_aprovar` / `itsaplan_adiar` | `<versão>` | só registram a decisão; o próximo tick aplica ou fecha o PR | 409 versão diferente, sem pedido, ou já decidido |
 
 *Fonte: maestro/actions.py:298-346,349-465; maestro/pergunta.py:25-31,183-200; maestro/events.py:64-101; docs/contrato.md:871-911,1540*
 
@@ -1019,56 +784,18 @@ O outbox é o barramento único entre Maestro e Discord. Cada evento é `{id, at
 
 ### 9.1 Catálogo
 
-- **`card`**
-  - Quem emite: Maestro
-  - Quando: toda mudança relevante de uma issue na esteira
-  - Payload (resumo): `{key, project, produto:{id,nome}, raia:{id,nome}, title, url, phase, phase_label, executor, validator, pr, pr_url, sha, risk, steps:[{at,text}], final}`
-  - Quem consome / destino: bot → post do fórum `esteira`: o card no topo é editado; cada etapa nova vira mensagem; tag da fase
-- **`inbox.open`**
-  - Quem emite: Maestro
-  - Quando: abre um item da caixa
-  - Payload (resumo): `{id, title, body, buttons:[{label, action, arg, confirm?}], answer?:{key,version}, decision?:{question, options, version, produto, aberta}, reemit?}`
-  - Quem consome / destino: bot → `precisa-de-voce` (menciona `@esteira-plantao`, **menos** com `reemit`) e o post da issue
-- **`inbox.update`**
-  - Quem emite: Maestro
-  - Quando: corpo, botões ou extras mudaram
-  - Payload (resumo): `{id, body?, buttons?, answer?, decision?}`
-  - Quem consome / destino: bot edita todas as cópias; botões e extras só se mudaram
-- **`inbox.resolved`**
-  - Quem emite: Maestro
-  - Quando: condição acabou, resposta, ciente, cancelamento
-  - Payload (resumo): `{id, body?, resolution}`
-  - Quem consome / destino: bot edita as cópias: , sem botões, silencioso
-- **`digest`**
-  - Quem emite: Maestro
-  - Quando: 09h e 21h
-  - Payload (resumo): `{text}`
-  - Quem consome / destino: `resumo`, silencioso
-- **`notice`**
-  - Quem emite: Maestro
-  - Quando: avisos: pausa/retomada, decisão automática, webhook reativado, atualização do It's a Plan
-  - Payload (resumo): `{text}`
-  - Quem consome / destino: `resumo`, silencioso
-- **`incident.open` / `incident.update` / `incident.resolved`**
-  - Quem emite: ops, dispatcher, bot, Maestro (saúde das raias)
-  - Quando: uma causa por incidente
-  - Payload (resumo): `{id, title, body, parent?}`
-  - Quem consome / destino: `incidentes`: 1 mensagem por causa, editada; menciona o plantão na abertura
-- **`ops.report`**
-  - Quem emite: ops
-  - Quando: relatório diário (09:05), orçamento
-  - Payload (resumo): `{text, silent}`; o de orçamento traz `budget` com percentuais
-  - Quem consome / destino: `status`
-- **`agent.notice`**
-  - Quem emite: dispatcher, ops
-  - Quando: execuções, falhas, versões, trocas de modelo
-  - Payload (resumo): `{text}`
-  - Quem consome / destino: `agentes`
-- **`jira.digest`**
-  - Quem emite: ops
-  - Quando: resumo da entrada do Jira
-  - Payload (resumo): `{text}`
-  - Quem consome / destino: `jira`
+| kind | Quem emite | Quando | Payload (resumo) | Quem consome / destino |
+|---|---|---|---|---|
+| `card` | Maestro | toda mudança relevante de uma issue na esteira | `{key, project, produto:{id,nome}, raia:{id,nome}, title, url, phase, phase_label, executor, validator, pr, pr_url, sha, risk, steps:[{at,text}], final}` | bot → post do fórum `esteira`: o card no topo é editado; cada etapa nova vira mensagem; tag da fase |
+| `inbox.open` | Maestro | abre um item da caixa | `{id, title, body, buttons:[{label, action, arg, confirm?}], answer?:{key,version}, decision?:{question, options, version, produto, aberta}, reemit?}` | bot → `precisa-de-voce` (menciona `@esteira-plantao`, **menos** com `reemit`) e o post da issue |
+| `inbox.update` | Maestro | corpo, botões ou extras mudaram | `{id, body?, buttons?, answer?, decision?}` | bot edita todas as cópias; botões e extras só se mudaram |
+| `inbox.resolved` | Maestro | condição acabou, resposta, ciente, cancelamento | `{id, body?, resolution}` | bot edita as cópias: , sem botões, silencioso |
+| `digest` | Maestro | 09h e 21h | `{text}` | `resumo`, silencioso |
+| `notice` | Maestro | avisos: pausa/retomada, decisão automática, webhook reativado, atualização do It's a Plan | `{text}` | `resumo`, silencioso |
+| `incident.open` / `incident.update` / `incident.resolved` | ops, dispatcher, bot, Maestro (saúde das raias) | uma causa por incidente | `{id, title, body, parent?}` | `incidentes`: 1 mensagem por causa, editada; menciona o plantão na abertura |
+| `ops.report` | ops | relatório diário (09:05), orçamento | `{text, silent}`; o de orçamento traz `budget` com percentuais | `status` |
+| `agent.notice` | dispatcher, ops | execuções, falhas, versões, trocas de modelo | `{text}` | `agentes` |
+| `jira.digest` | ops | resumo da entrada do Jira | `{text}` | `jira` |
 
 *Fonte: docs/contrato.md:1576-1592; maestro/events.py:104-224; maestro/events.py:226-286; bot/esteira_bot/events.py:30-31,154-158*
 
@@ -1180,8 +907,3 @@ O CronJob `esteira-itsaplan-sync` roda `python3 -m ops.itsaplan_sync` **a cada 1
 | Quem lê as linhas fixas de `Revisão —` e `Validação de Staging —` | nenhum código da guarda ou do Maestro; o bot de release monta o roteiro com links desses comentários, sem que eu tenha lido esse código | parcialmente lido |
 | Botões de itens menos comuns (merge de pessoa, antecipada, deploy da main sem terminar) | existem; não detalhei os botões deles | ver `prepare.py`, `merge_pessoa.py`, `antecipada.py` |
 | Opção de `Domínio` do `SISG` | 24 opções próprias; só citei que existem | sem lista |
-
-## Ver também
-
-- [O caminho de uma issue](/esteira-iplan/caminho-de-uma-issue): os campos em um caso real
-- [Protocolo comum dos agentes](/esteira-iplan/protocolo-dos-agentes): como os agentes usam os campos

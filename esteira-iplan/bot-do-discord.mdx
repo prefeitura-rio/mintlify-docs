@@ -1,12 +1,10 @@
 ---
 title: "O bot do Discord"
-description: "Canais, cargos, comandos e botões do bot do Discord. Descrito a partir do código e dos testes, sem acesso ao Discord."
+description: "Canais, cargos, comandos e botões."
 noindex: true
 ---
 
-> Como ler este capítulo. Não houve acesso ao Discord. As telas e respostas descritas foram reconstruídas do código do bot e dos testes; o texto real pode variar levemente.
-
-> Uso restrito. Este capítulo descreve o funcionamento interno da esteira. Nomes de variáveis de ambiente aparecem; valores de segredos nunca.
+> **Como ler este capítulo.** Não temos acesso ao Discord. As telas e respostas descritas foram reconstruídas do código do bot e dos testes; o texto real pode variar levemente.
 
 Este capítulo descreve o `esteira-bot` (discord.py, uma réplica) como ele é no código (`bot/esteira_bot/`), nos testes (`bot/tests/`), em `config/discord.json` e em `docs/contrato.md` §9. Nada aqui foi visto no servidor real: os "cartões" em texto são reconstruídos a partir do código que monta cada mensagem, com os mesmos rótulos, ícones e campos. Onde o texto vem do Maestro ou de um agente (corpo de item, pergunta, resposta final), o cartão mostra um exemplo e diz isso. Os IDs de usuário, cargo e canal do servidor não aparecem: o bot os descobre por nome.
 
@@ -232,31 +230,13 @@ Os campos seguem uma ordem fixa (Esteira, Risco, PR, Revisão 6.1, Validação 6
 
 ## 6.4.4 QA
 
-- **`/qa`**
-  - Parâmetros: `texto` (obrigatório, 1 a 4000 caracteres), `raia` (opcional), `anexo` (opcional, uma imagem ou arquivo)
-  - Autocompletar: `raia`: as raias de código ativas **mais "Operação e Infra"**; só para quem pode relatar
-  - Quem: maestri-admin **ou esteira-operador**
-  - Chama: It's a Plan (cria o relato); se o texto cita uma issue que espera resposta, Maestro `POST /issues/<KEY>/answer` (ver 6.7)
-- **`/qa_status`**
-  - Parâmetros: nenhum
-  - Autocompletar: não
-  - Quem: maestri-admin **ou esteira-operador**
-  - Chama: It's a Plan (agendamentos, agente, relatos guardados no disco)
-- **`/qa_rodar`**
-  - Parâmetros: `raia`
-  - Autocompletar: só raias de código
-  - Quem: maestri-admin
-  - Chama: It's a Plan (dispara o agendamento do QA da raia)
-- **`/qa_pausar`**
-  - Parâmetros: nenhum
-  - Autocompletar: não
-  - Quem: maestri-admin
-  - Chama: It's a Plan (pausa os agendamentos do QA)
-- **`/qa_retomar`**
-  - Parâmetros: nenhum
-  - Autocompletar: não
-  - Quem: maestri-admin
-  - Chama: It's a Plan (retoma-os)
+| Comando | Parâmetros | Autocompletar | Quem | Chama |
+|---|---|---|---|---|
+| `/qa` | `texto` (obrigatório, 1 a 4000 caracteres), `raia` (opcional), `anexo` (opcional, uma imagem ou arquivo) | `raia`: as raias de código ativas **mais "Operação e Infra"**; só para quem pode relatar | maestri-admin **ou esteira-operador** | It's a Plan (cria o relato); se o texto cita uma issue que espera resposta, Maestro `POST /issues/<KEY>/answer` (ver 6.7) |
+| `/qa_status` | nenhum | não | maestri-admin **ou esteira-operador** | It's a Plan (agendamentos, agente, relatos guardados no disco) |
+| `/qa_rodar` | `raia` | só raias de código | maestri-admin | It's a Plan (dispara o agendamento do QA da raia) |
+| `/qa_pausar` | nenhum | não | maestri-admin | It's a Plan (pausa os agendamentos do QA) |
+| `/qa_retomar` | nenhum | não | maestri-admin | It's a Plan (retoma-os) |
 
 O fluxo de `/qa` e do relato em texto está na seção 6.7. Resumo das outras respostas:
 
@@ -760,8 +740,3 @@ O bot guarda seu estado num **SQLite** (`bot.db`, modo WAL) em disco persistente
 | 9 | `esteira-operador` e a lista de comandos do Discord | o Discord mostra todos os comandos a quem pode digitar no canal; só `/qa`, `/qa_status` e `/help` funcionam para o operador, os demais respondem a recusa  |
 
 > QA vê (roteiro rápido de conferência): (a) `/help` mostra os comandos por tema e o rodapé com o ; (b) `/status` e `/versao` respondem; (c) um `/qa` com texto curto e raia "Nota Carioca v2" abre uma thread `DEV-N · ...` e uma resposta pública "Relato ... aberto e entregue ao `esteira-qa`"; (d) escrever na thread gera ; (e) um card novo em `esteira` traz o post `[Nota Carioca] NOTA-N · ...` com uma tag de fase; (f) `#status` tem **uma** mensagem fixada com o rodapé "atualizado dd/mm hh:mm" que muda a cada 5 min.
-
-## Ver também
-
-- [O que a QA faz na esteira](/esteira-iplan/qa-na-esteira): relatar com /qa
-- [Vigias, saúde e incidentes](/esteira-iplan/vigias-saude-incidentes): o que vira alerta

@@ -4,32 +4,30 @@ description: "As colunas do It's a Plan, os campos tipados e as nove etapas de u
 noindex: true
 ---
 
-> Uso restrito. Este capítulo descreve o funcionamento interno da esteira.
-
 Este capítulo mostra o caminho de uma issue do Backlog ao Done, primeiro em tese, depois com um caso real do SISGEN (SISG-1181) lido no It's a Plan em 10/12/2026.
 
 ## As colunas e quem move a issue
 
 <div className="ei-fig" role="group" aria-label="Estados da issue: Backlog, Todo, In Progress, Aguardando Homologação, Homologação e Done, com as devoluções, o bloqueio e o cancelamento">
   <div className="ei-grid ei-est">
-    <div className="ei-box es-backlog"><b>Backlog</b></div>
-    <div className="ei-c es-a1" data-h="→" data-v="↓"><span className="ei-lbl">Maestro reabastece</span><span className="ei-ends">Backlog para Todo</span></div>
-    <div className="ei-box es-todo"><b>Todo</b></div>
-    <div className="ei-c es-a2" data-h="→" data-v="↓"><span className="ei-lbl">executor assume</span><span className="ei-ends">Todo para In Progress</span></div>
-    <div className="ei-box es-progress"><b>In Progress</b></div>
-    <div className="ei-c es-a3" data-h="↓" data-v="↓"><span className="ei-lbl">executor entrega</span><span className="ei-ends">In Progress para Aguardando Homologação</span></div>
-    <div className="ei-box es-aguard"><b>Aguardando Homologação</b></div>
-    <div className="ei-c es-a4" data-h="←" data-v="↓"><span className="ei-lbl">Maestro: merge</span><span className="ei-ends">Aguardando Homologação para Homologação</span></div>
-    <div className="ei-box es-homol"><b>Homologação</b></div>
-    <div className="ei-c es-a5" data-h="←" data-v="↓"><span className="ei-lbl">validação 6.2 aprovada</span><span className="ei-ends">Homologação para Done</span></div>
-    <div className="ei-box es-done"><b>Done</b></div>
-    <div className="ei-c es-d1 ei-red" data-h="↑" data-v="↑"><span className="ei-lbl">reprovada na 6.2: revert na main e volta na frente da fila (label "Reprovado homologação")</span><span className="ei-ends ei-show">Homologação para Todo</span></div>
-    <div className="ei-c es-d2 ei-red" data-h="↖" data-v="↑"><span className="ei-lbl">devolvida antes do merge: CI vermelho, conflito, revisão 6.1 faltando</span><span className="ei-ends ei-show">Aguardando Homologação para Todo</span></div>
-    <div className="ei-c es-d3 ei-red" data-h="↕" data-v="↕"><span className="ei-lbl">label Bloqueio ou Parado; resposta, retomada</span><span className="ei-ends ei-show">In Progress para Blocked; Blocked para Todo</span></div>
-    <div className="ei-box es-blocked"><b>Blocked</b></div>
+    <div className="ei-box es-backlog"><b>Backlog</b><span className="ei-ios"><span className="ei-io"><i>envia para</i> Todo (Maestro reabastece)</span></span></div>
+    <div className="ei-c es-a1" data-h="→" data-v="↓" aria-hidden="false"><span className="ei-lbl">Maestro reabastece</span><span className="ei-ends">Backlog para Todo</span></div>
+    <div className="ei-box es-todo"><b>Todo</b><span className="ei-ios"><span className="ei-io"><i>recebe de</i> Backlog (Maestro reabastece)</span><span className="ei-io"><i>envia para</i> In Progress (executor assume)</span><span className="ei-io ei-rd"><i>recebe de</i> Aguardando Homologação (devolvida antes do merge)</span><span className="ei-io ei-rd"><i>recebe de</i> Homologação (reprovada na 6.2)</span><span className="ei-io ei-rd"><i>recebe de</i> Blocked (resposta, retomada)</span></span></div>
+    <div className="ei-c es-a2" data-h="→" data-v="↓" aria-hidden="false"><span className="ei-lbl">executor assume</span><span className="ei-ends">Todo para In Progress</span></div>
+    <div className="ei-box es-progress"><b>In Progress</b><span className="ei-ios"><span className="ei-io"><i>recebe de</i> Todo (executor assume)</span><span className="ei-io"><i>envia para</i> Aguardando Homologação (executor entrega)</span><span className="ei-io ei-rd"><i>envia para</i> Blocked (label Bloqueio ou Parado)</span></span></div>
+    <div className="ei-c es-a3" data-h="↓" data-v="↓" aria-hidden="false"><span className="ei-lbl">executor entrega</span><span className="ei-ends">In Progress para Aguardando Homologação</span></div>
+    <div className="ei-box es-aguard"><b>Aguardando Homologação</b><span className="ei-ios"><span className="ei-io"><i>recebe de</i> In Progress (executor entrega)</span><span className="ei-io"><i>envia para</i> Homologação (Maestro: merge)</span><span className="ei-io ei-rd"><i>envia para</i> Todo (devolvida antes do merge)</span></span></div>
+    <div className="ei-c es-a4" data-h="←" data-v="↓" aria-hidden="false"><span className="ei-lbl">Maestro: merge</span><span className="ei-ends">Aguardando Homologação para Homologação</span></div>
+    <div className="ei-box es-homol"><b>Homologação</b><span className="ei-ios"><span className="ei-io"><i>recebe de</i> Aguardando Homologação (Maestro: merge)</span><span className="ei-io"><i>envia para</i> Done (validação 6.2 aprovada)</span><span className="ei-io ei-rd"><i>envia para</i> Todo (reprovada na 6.2)</span></span></div>
+    <div className="ei-c es-a5" data-h="←" data-v="↓" aria-hidden="false"><span className="ei-lbl">validação 6.2 aprovada</span><span className="ei-ends">Homologação para Done</span></div>
+    <div className="ei-box es-done"><b>Done</b><span className="ei-ios"><span className="ei-io"><i>recebe de</i> Homologação (validação 6.2 aprovada)</span></span></div>
+    <div className="ei-c es-d1 ei-red" data-h="↑" data-v="↑" aria-hidden="false"><span className="ei-lbl">reprovada na 6.2: revert na main e volta na frente da fila (label "Reprovado homologação")</span><span className="ei-ends">Homologação para Todo</span></div>
+    <div className="ei-c es-d2 ei-red" data-h="↖" data-v="↑" aria-hidden="false"><span className="ei-lbl">devolvida antes do merge: CI vermelho, conflito, revisão 6.1 faltando</span><span className="ei-ends">Aguardando Homologação para Todo</span></div>
+    <div className="ei-c es-d3 ei-red" data-h="↕" data-v="↕" aria-hidden="false"><span className="ei-lbl">label Bloqueio ou Parado; resposta, retomada</span><span className="ei-ends">In Progress para Blocked; Blocked para Todo</span></div>
+    <div className="ei-box es-blocked"><b>Blocked</b><span className="ei-ios"><span className="ei-io ei-rd"><i>recebe de</i> In Progress (label Bloqueio ou Parado)</span><span className="ei-io ei-rd"><i>envia para</i> Todo (resposta, retomada)</span></span></div>
     <div className="ei-box es-canceled"><b>Canceled</b><span>botão Cancelar issue, relato do QA ou proposta aprovada do curador</span></div>
   </div>
-  <p className="ei-note">Linha contínua: caminho normal. Linha tracejada: devoluções e bloqueio. Homologação e Done são sempre do Maestro.</p>
+  <p className="ei-note">Setas cinza: caminho normal. <span className="ei-rd">Setas vermelhas: devoluções e bloqueio.</span> Homologação e Done são sempre do Maestro.</p>
 </div>
 
 *Figura 1. Estados da issue e quem a move de um estado para outro.*
@@ -45,7 +43,7 @@ Este capítulo mostra o caminho de uma issue do Backlog ao Done, primeiro em tes
 | Blocked | estacionada por `Bloqueio` ou `Parado` | Maestro |
 | Canceled | encerrada sem entrega | botão Cancelar, QA, curador |
 
-## As nove etapas
+## Em palavras: as nove etapas
 
 1. **Entrada.** Demanda do Jira, relato de QA ou proposta do curador vira issue no Backlog da raia.
 2. **Reabastecimento.** O Maestro sobe issues elegíveis do Backlog para o Todo, respeitando prioridade, `blocks` e o disjuntor.
@@ -94,13 +92,13 @@ A issue "pedidos: Enviar ao fornecedor…" (PR 1276 no repositório `sisgen-v2`)
       <div className="ei-gap" style={{flexGrow: 15}} title=""></div>
       <div className="" style={{flexGrow: 156}} title="In Progress, Executor 9, 03:15 a 05:51">In Progress (Executor 9)</div>
       <div className="ei-s2" style={{flexGrow: 28}} title="Aguardando Homologação, 05:51 a 06:19">Aguardando</div>
-      <div className="" style={{flexGrow: 8}} title="Todo, 06:19 a 06:27"></div>
+      <div className="ei-ret" style={{flexGrow: 8}} title="Todo, 06:19 a 06:27 (devolvida)"></div>
       <div className="" style={{flexGrow: 78}} title="In Progress, Executor 2, 06:27 a 07:45">In Progress (Executor 2)</div>
       <div className="ei-s2" style={{flexGrow: 30}} title="Aguardando Homologação, 07:45 a 08:15">Aguard.</div>
   </div>
-  <div className="ei-lane"><b>Coluna da issue</b><ul><li>03:15 a 05:51: In Progress (Executor 9)</li><li>05:51 a 06:19: Aguardando Homologação</li><li>06:19 a 06:27: Todo</li><li>06:27 a 07:45: In Progress (Executor 2)</li><li>07:45 a 08:15: Aguardando Homologação</li></ul></div>
+  <div className="ei-lane"><b>Coluna da issue</b><ul><li>03:15 a 05:51: In Progress (Executor 9)</li><li>05:51 a 06:19: Aguardando Homologação</li><li className="ei-rd">06:19 a 06:27: Todo (devolvida)</li><li>06:27 a 07:45: In Progress (Executor 2)</li><li>07:45 a 08:15: Aguardando Homologação</li></ul></div>
   <div className="ei-lane"><b>Executor 9</b><ul><li>03:15: pega a issue</li><li>05:51: entrega + 6.1 aprovada (SHA cc9489c4)</li></ul></div>
-  <div className="ei-lane"><b>Maestro</b><ul><li>06:19: devolve: CI vermelho, Esteira = devolvida</li><li>07:45: Esteira = CI da fila</li></ul></div>
+  <div className="ei-lane"><b>Maestro</b><ul><li className="ei-rd">06:19: devolve: CI vermelho, Esteira = devolvida</li><li>07:45: Esteira = CI da fila</li></ul></div>
   <div className="ei-lane"><b>Executor 2</b><ul><li>06:27: pega a issue e assume (Todo 8 min)</li><li>07:45: nova entrega, 49/49 checks (SHA 1b335537)</li></ul></div>
 </div>
 
@@ -116,7 +114,7 @@ A issue "pedidos: Enviar ao fornecedor…" (PR 1276 no repositório `sisgen-v2`)
 | 07:45 | Executor 2 | corrige só com testes, integra a main (conflito de imports resolvido), nova Revisão 6.1 aprovada no SHA `1b335537` e novo "Entrega —": 49 de 49 checks verdes; cria a issue de acompanhamento SISG-1516 para dois achados Baixos |
 | 07:45 | Automação | Esteira = CI da fila; a issue volta a Aguardando Homologação |
 
-### As telas do caso
+### As telas do caso, com legenda
 
 ![Linha do tempo da issue: eventos agrupados por coluna](/images/esteira-iplan/b-timeline.jpg)
 
@@ -164,8 +162,3 @@ A issue "pedidos: Enviar ao fornecedor…" (PR 1276 no repositório `sisgen-v2`)
 
 > QA vê: o padrão "Homologação — Devolvida antes do merge" seguido de uma nova "Execução —" e uma nova "Entrega —" é o caminho normal de uma correção. Não é incidente. Incidente é quando a mesma issue volta duas vezes (a segunda reprovação vira `Parado`) ou quando nenhuma execução nova aparece.
 
-## Ver também
-
-- [Fila e delegação](/esteira-iplan/fila-e-delegacao): as etapas 2 e 3 em detalhe
-- [Merge, trem, deploy e validação](/esteira-iplan/merge-trem-deploy-validacao): as etapas 6 a 9 em detalhe
-- [Contrato com o It's a Plan](/esteira-iplan/contrato-its-a-plan): os campos tipados

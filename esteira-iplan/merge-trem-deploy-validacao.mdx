@@ -1,12 +1,10 @@
 ---
 title: "Merge, trem, deploy e validação"
-description: "Como o PR vira main, vira staging e é validado: conferência, trem de merge, deploy e Validação 6.2. Inclui reversão e devolução."
+description: "Como o PR vira main, vira staging e é validado."
 noindex: true
 ---
 
-> Como ler este capítulo. As fontes citam arquivo e função; parte do texto é paráfrase do código, sem número de linha.
-
-> Uso restrito. Este capítulo descreve o funcionamento interno da esteira. Nomes de variáveis de ambiente aparecem; valores de segredos nunca.
+> **Como ler este capítulo.** As fontes deste capítulo citam arquivo e função; parte do texto é paráfrase do código, sem número de linha.
 
 Este capítulo descreve o que o Maestro (o orquestrador da Esteira IPLAN) faz com uma entrega depois que o executor a entrega: da conferência do PR ao Done. Os valores são os da raia `nota-carioca-v2` (repositório `prefeitura-rio/nota-carioca-v2`, branch `main`, projeto `NOTA`), lidos em `config/raias.json` e nos padrões de `maestro/config.py`.
 
@@ -656,9 +654,3 @@ Vigia da raia (`vigia_raia.py`): se há entrega esperando em Aguardando Homologa
 > QA vê: quem fez o merge no GitHub (App `esteira-iplan`) e, no Discord, os botões da  Precisa de você.
 
 *Fonte: contrato §5.4 (quem mergeia), agents/protocolo.md §6, merge_pessoa.py, regra.py*
-
-## Ver também
-
-- [Fila e delegação](/esteira-iplan/fila-e-delegacao): como a issue chega até aqui
-- [Protocolo comum dos agentes](/esteira-iplan/protocolo-dos-agentes): Revisão 6.1 e Validação 6.2
-- [Produtos, raias, contas e release](/esteira-iplan/produtos-raias-release): release de produção

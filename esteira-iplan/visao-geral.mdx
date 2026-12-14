@@ -4,53 +4,36 @@ description: "As peças da esteira (Maestro, executores, revisor, validador, int
 noindex: true
 ---
 
-> Uso restrito. Este capítulo descreve o funcionamento interno da esteira.
-
-A esteira é um conjunto de programas e agentes de IA que transforma uma issue do It's a Plan em código mergeado, implantado em staging e validado, com pessoas só nas decisões que a esteira não pode tomar sozinha. Ela atende vários produtos; o foco aqui é o Nota Carioca v2 (projeto `NOTA`) e o SISGEN v2 (projeto `SISG`).
-
-## Como o trabalho anda
-
-```text
-Jira --(esteira-jira, todo dia)--> It's a Plan (Backlog -> Todo)
-It's a Plan <-- claim -- esteira-dispatcher --> Job efêmero (gVisor): guarda -> opencode -> PR
-esteira-maestro: lê o It's a Plan e preenche os campos tipados; faz merge, deploy e validação
-esteira-bot: eventos do Maestro -> Discord (#esteira, #precisa-de-voce, #incidentes, #qa)
-```
-
-1. **Entrada.** O agente `esteira-jira` escolhe issues do Jira (`config/jira.json`) e cria no Backlog da raia. O Maestro reabastece a coluna Todo e delega a um executor livre.
-2. **Execução.** O dispatcher cria um Job `run-<id>` por execução. A guarda clona o repositório, retoma a sessão, roda o opencode com o modelo do papel e confere o contrato tipado na saída.
-3. **Entrega.** O executor abre o PR; um subagente revisor faz a Revisão 6.1; a issue vai para Aguardando Homologação.
-4. **Esteira.** O Maestro confere checks e revisão, faz o merge, acompanha o deploy de staging e aciona um validador (Validação 6.2). Aprovado, a issue vai a Done e o Jira recebe um comentário. Reprovado por regressão, há revert e devolução.
-5. **Pessoas.** Decidem por botões no Discord: a release de produção de cada produto, as decisões que os agentes pedem e a aplicação de Terraform fora de staging.
+A esteira é um conjunto de programas e agentes de IA que transforma uma issue do It's a Plan em código mergeado, implantado em staging e validado, com pessoas só nas decisões que a esteira não pode tomar sozinha. Ela atende vários produtos; neste documento o foco é o Nota Carioca v2 (projeto `NOTA`) e o SISGEN v2 (projeto `SISG`).
 
 ## As peças
 
-<div className="ei-fig" role="group" aria-label="Arquitetura da esteira: Jira, Maestro, Dispatcher e demais peças, com as ligações entre elas">
+<div className="ei-fig" role="group" aria-label="Arquitetura da esteira: Jira, It's a Plan, Maestro, Dispatcher e demais peças, com as ligações entre elas">
   <div className="ei-grid">
-    <div className="ei-box ei-jira ei-ext"><b>Jira</b><span>fonte da verdade das demandas</span></div>
-    <div className="ei-c ei-c1" data-h="→" data-v="↓"><span className="ei-lbl">esteira-jira, todo dia</span><span className="ei-ends">Jira para It's a Plan</span></div>
-    <div className="ei-box ei-iap"><b>It's a Plan</b><span>issues, campos tipados, comentários e runs de agentes</span></div>
-    <div className="ei-c ei-c2" data-h="↕" data-v="↕"><span className="ei-lbl">lê o board, grava campos</span><span className="ei-ends">It's a Plan e Maestro, nos dois sentidos</span></div>
-    <div className="ei-box ei-maestro ei-main"><b>Maestro</b><span>fila, merge, deploy e validação</span><span>Python, ciclo de 20 s</span></div>
-    <div className="ei-c ei-c3" data-h="→" data-v="↓"><span className="ei-lbl">eventos</span><span className="ei-ends">Maestro para esteira-bot; ligação tracejada sem rótulo de esteira-bot para Maestro</span></div>
-    <div className="ei-box ei-bot"><b>esteira-bot</b><span>transforma eventos em mensagens e botões</span></div>
-    <div className="ei-c ei-c4" data-h="↕" data-v="↕"><span className="ei-lbl">mensagens e cliques</span><span className="ei-ends">esteira-bot e Discord, nos dois sentidos</span></div>
-    <div className="ei-box ei-discord ei-ext"><b>Discord</b><span>pessoas: botões, comandos e canais</span></div>
-    <div className="ei-c ei-c5" data-h="↓" data-v="↓"><span className="ei-lbl">run delegado</span><span className="ei-ends">It's a Plan para Dispatcher</span></div>
-    <div className="ei-box ei-dispatcher"><b>Dispatcher</b><span>recebe o run delegado e cria um Job por execução</span></div>
-    <div className="ei-c ei-c6" data-h="↓" data-v="↓"><span className="ei-lbl">cria o Job</span><span className="ei-ends">Dispatcher para Job efêmero</span></div>
-    <div className="ei-box ei-job"><b>Job efêmero (gVisor)</b><span>guarda: clona, retoma sessão, roda o opencode e confere o desfecho</span><span>= o agente trabalhando</span></div>
-    <div className="ei-c ei-c7" data-h="→" data-v="↓"><span className="ei-lbl">abre o PR</span><span className="ei-ends">Job efêmero para GitHub</span></div>
-    <div className="ei-box ei-github"><b>GitHub</b><span>PRs, CI, merge e artefatos de deploy</span></div>
-    <div className="ei-c ei-c8" data-h="↕" data-v="↕"><span className="ei-lbl">checks, revisão, merge</span><span className="ei-ends">Maestro e GitHub, nos dois sentidos</span></div>
-    <div className="ei-c ei-c9" data-h="→" data-v="↓"><span className="ei-lbl">main</span><span className="ei-ends">GitHub para Staging (Flux)</span></div>
-    <div className="ei-box ei-staging"><b>Staging (Flux)</b><span>deploy-staging publica; o Flux aplica no GKE</span></div>
-    <div className="ei-c ei-c10 ei-dash" data-h="↑" data-v="↑"><span className="ei-lbl">o agente lê e grava no It's a Plan</span><span className="ei-ends">Job efêmero e It's a Plan (tracejada)</span></div>
-    <div className="ei-c ei-c11" data-h="↕" data-v="↕"><span className="ei-ends">Job efêmero e Bifrost, nos dois sentidos</span></div>
-    <div className="ei-box ei-bifrost ei-ext"><b>Bifrost</b><span>modelos de IA e teto de gasto</span></div>
-    <div className="ei-c ei-c12 ei-dash" data-h="↔" data-v="↕"><span className="ei-ends">Job efêmero e GCS, nos dois sentidos (tracejada)</span></div>
-    <div className="ei-box ei-gcs ei-ext"><b>GCS</b><span>sessões dos agentes</span></div>
-    <div className="ei-box ei-infisical ei-ext"><b>Infisical</b><span>segredos (só nomes aqui)</span></div>
+    <div className="ei-box ei-jira ei-ext"><b>Jira</b><span>fonte da verdade das demandas</span><span className="ei-ios"><span className="ei-io"><i>envia para</i> It's a Plan (esteira-jira, todo dia)</span></span></div>
+    <div className="ei-c ei-c1" data-h="→" data-v="↓" aria-hidden="false"><span className="ei-lbl">esteira-jira, todo dia</span><span className="ei-ends">Jira para It's a Plan</span></div>
+    <div className="ei-box ei-iap"><b>It's a Plan</b><span>issues, campos tipados, comentários e runs de agentes</span><span className="ei-ios"><span className="ei-io"><i>recebe de</i> Jira (esteira-jira, todo dia)</span><span className="ei-io"><i>troca com</i> Maestro (lê o board, grava campos)</span><span className="ei-io"><i>envia para</i> Dispatcher (run delegado)</span><span className="ei-io"><i>recebe de</i> Job efêmero (o agente lê e grava no It's a Plan)</span></span></div>
+    <div className="ei-c ei-c2" data-h="↕" data-v="↕" aria-hidden="false"><span className="ei-lbl">lê o board, grava campos</span><span className="ei-ends">It's a Plan e Maestro, nos dois sentidos</span></div>
+    <div className="ei-box ei-maestro ei-main"><b>Maestro</b><span>fila, merge, deploy e validação</span><span>Python, ciclo de 20 s</span><span className="ei-ios"><span className="ei-io"><i>troca com</i> It's a Plan (lê o board, grava campos)</span><span className="ei-io"><i>envia para</i> esteira-bot (eventos)</span><span className="ei-io"><i>recebe de</i> esteira-bot</span><span className="ei-io"><i>troca com</i> GitHub (checks, revisão, merge)</span></span></div>
+    <div className="ei-c ei-c3" data-h="→" data-v="↓" aria-hidden="false"><span className="ei-lbl">eventos</span><span className="ei-ends ei-show">Maestro → bot; bot ⇢ Maestro</span></div>
+    <div className="ei-box ei-bot"><b>esteira-bot</b><span>transforma eventos em mensagens e botões</span><span className="ei-ios"><span className="ei-io"><i>recebe de</i> Maestro (eventos)</span><span className="ei-io"><i>envia para</i> Maestro</span><span className="ei-io"><i>troca com</i> Discord (mensagens e cliques)</span></span></div>
+    <div className="ei-c ei-c4" data-h="↕" data-v="↕" aria-hidden="false"><span className="ei-lbl">mensagens e cliques</span><span className="ei-ends">esteira-bot e Discord, nos dois sentidos</span></div>
+    <div className="ei-box ei-discord ei-ext"><b>Discord</b><span>pessoas: botões, comandos e canais</span><span className="ei-ios"><span className="ei-io"><i>troca com</i> esteira-bot (mensagens e cliques)</span></span></div>
+    <div className="ei-c ei-c5" data-h="↓" data-v="↓" aria-hidden="false"><span className="ei-lbl">run delegado</span><span className="ei-ends ei-show">It's a Plan → Dispatcher</span></div>
+    <div className="ei-box ei-dispatcher"><b>Dispatcher</b><span>recebe o run delegado e cria um Job por execução</span><span className="ei-ios"><span className="ei-io"><i>recebe de</i> It's a Plan (run delegado)</span><span className="ei-io"><i>envia para</i> Job efêmero (cria o Job)</span></span></div>
+    <div className="ei-c ei-c6" data-h="↓" data-v="↓" aria-hidden="false"><span className="ei-lbl">cria o Job</span><span className="ei-ends">Dispatcher para Job efêmero</span></div>
+    <div className="ei-box ei-job"><b>Job efêmero (gVisor)</b><span>guarda: clona, retoma sessão, roda o opencode e confere o desfecho</span><span>= o agente trabalhando</span><span className="ei-ios"><span className="ei-io"><i>recebe de</i> Dispatcher (cria o Job)</span><span className="ei-io"><i>envia para</i> GitHub (abre o PR)</span><span className="ei-io"><i>troca com</i> It's a Plan (o agente lê e grava)</span><span className="ei-io"><i>troca com</i> Bifrost</span><span className="ei-io"><i>troca com</i> GCS</span></span></div>
+    <div className="ei-c ei-c7" data-h="→" data-v="↓" aria-hidden="false"><span className="ei-lbl">abre o PR</span><span className="ei-ends">Job efêmero para GitHub</span></div>
+    <div className="ei-box ei-github"><b>GitHub</b><span>PRs, CI, merge e artefatos de deploy</span><span className="ei-ios"><span className="ei-io"><i>recebe de</i> Job efêmero (abre o PR)</span><span className="ei-io"><i>troca com</i> Maestro (checks, revisão, merge)</span><span className="ei-io"><i>envia para</i> Staging (main)</span></span></div>
+    <div className="ei-c ei-c8" data-h="↕" data-v="↕" aria-hidden="false"><span className="ei-lbl">checks, revisão, merge</span><span className="ei-ends">Maestro e GitHub, nos dois sentidos</span></div>
+    <div className="ei-c ei-c9" data-h="→" data-v="↓" aria-hidden="false"><span className="ei-lbl">main</span><span className="ei-ends">GitHub para Staging (Flux)</span></div>
+    <div className="ei-box ei-staging"><b>Staging (Flux)</b><span>deploy-staging publica; o Flux aplica no GKE</span><span className="ei-ios"><span className="ei-io"><i>recebe de</i> GitHub (main)</span></span></div>
+    <div className="ei-c ei-c10 ei-dash" data-h="↑" data-v="↑" aria-hidden="false"><span className="ei-lbl">o agente lê e grava no It's a Plan</span><span className="ei-ends ei-show">Job efêmero ⇢ It's a Plan</span></div>
+    <div className="ei-c ei-c11" data-h="↕" data-v="↕" aria-hidden="false"><span className="ei-ends">Job efêmero e Bifrost, nos dois sentidos</span></div>
+    <div className="ei-box ei-bifrost ei-ext"><b>Bifrost</b><span>modelos de IA e teto de gasto</span><span className="ei-ios"><span className="ei-io"><i>troca com</i> Job efêmero</span></span></div>
+    <div className="ei-c ei-c12 ei-dash" data-h="↔" data-v="↕" aria-hidden="false"><span className="ei-ends">Job efêmero e GCS, nos dois sentidos (tracejada)</span></div>
+    <div className="ei-box ei-gcs ei-ext"><b>GCS</b><span>sessões dos agentes</span><span className="ei-ios"><span className="ei-io"><i>troca com</i> Job efêmero</span></span></div>
+    <div className="ei-box ei-infisical ei-ext"><b>Infisical</b><span>segredos (só nomes aqui)</span><span className="ei-ios"><span className="ei-io">sem ligações no diagrama</span></span></div>
   </div>
 </div>
 
@@ -58,13 +41,13 @@ esteira-bot: eventos do Maestro -> Discord (#esteira, #precisa-de-voce, #inciden
 
 | Peça | Nome técnico | Função |
 |---|---|---|
-| Maestro | Python, sem modelo de linguagem | O regente. A cada 20 segundos lê o quadro e decide quem sobe do Backlog, quem recebe qual executor, qual PR entra no trem, quando mergear, quando implantar e validar. É determinístico: cada decisão é uma conta sobre a fotografia do quadro. |
-| Executores | `esteira-executor-1` a `24` | Agentes de IA que implementam a issue: clonam o repositório, escrevem testes e código, abrem o PR e entregam. Rodam um Job por execução, isolado. |
+| Maestro | Python, sem modelo de linguagem | O regente. A cada 20 segundos lê o quadro e decide: quem sobe do Backlog, quem recebe qual executor, qual PR entra no trem, quando mergear, quando implantar e validar. É determinístico: cada decisão é uma conta sobre a fotografia do quadro. |
+| Executores | `esteira-executor-1 … 24` | Agentes de IA que implementam a issue: clonam o repositório, escrevem testes e código, abrem o PR e entregam. Rodam um Job por execução, isolado. |
 | Revisor 6.1 | revisão antes do merge | Lê o PR contra a issue e o código da raia e aprova ou reprova, gravando o SHA revisado. |
 | Validador 6.2 | validação em staging | Depois do merge e do deploy, exercita o comportamento no staging com dados de demonstração. |
 | Integrador | conflitos | Resolve conflito de merge mecânico; se não for mecânico, devolve a issue ao pool de executores. |
 | QA contínuo | `esteira-qa` | Explora o staging em rodadas agendadas, investiga relatos e cria issues. Não aprova entregas. |
-| Curador e Entrada do Jira | `esteira-curador`, `esteira-jira` | O Jira alimenta o Backlog; o curador mantém a fila saudável e propõe adiar ou cancelar. |
+| Curador e Entrada do Jira | `esteira-curador, esteira-jira` | O Jira alimenta o Backlog; o curador mantém a fila saudável e propõe adiar ou cancelar. |
 | Dispatcher e guarda | infraestrutura | O dispatcher recebe o run delegado e cria o Job; a guarda dentro do Job prepara o clone, roda o agente e confere o desfecho. |
 | Bot do Discord | `esteira-bot` | Mostra o estado e entrega botões e comandos às pessoas: pausar, drenar, responder decisão, relatar à QA. |
 
@@ -72,16 +55,11 @@ esteira-bot: eventos do Maestro -> Discord (#esteira, #precisa-de-voce, #inciden
 
 ## Raia, produto e projeto
 
-Uma raia é uma iniciativa do It's a Plan ligada a um repositório e a um perfil de CI e deploy. Cada raia tem a própria fila, o próprio teto de executores e o próprio trem de merge, então uma raia parada não para as outras. Hoje são 53 raias (ver [Produtos, raias, contas e release](/esteira-iplan/produtos-raias-release)). Duas importam aqui: Nota Carioca v2 (projeto `NOTA`) e SISGEN v2 (projeto `SISG`).
+Uma raia é uma iniciativa do It's a Plan ligada a um repositório e a um perfil de CI e deploy. Cada raia tem a própria fila, o próprio teto de executores e o próprio trem de merge, então uma raia parada não para as outras. Hoje são 53 raias (ver [Produtos, raias, contas e release](/esteira-iplan/produtos-raias-release)). Duas nos interessam: Nota Carioca v2 (projeto `NOTA`) e SISGEN v2 (projeto `SISG`).
 
 ## Onde as pessoas entram
 
-- **Decisão humana.** Quando o executor não pode decidir (jurídico, tributário, acesso, custo), ele bloqueia a issue com uma pergunta e opções. A resposta chega pelo Discord e destrava a issue.
-- **Relatos de QA.** A pessoa de QA relata com `/qa` ou no canal `qa`; o agente investiga e cria as issues no Backlog.
-- **Operação.** Pausar a fila, drenar, reabrir o disjuntor, olhar a saúde das raias. Comandos do bot em [O bot do Discord](/esteira-iplan/bot-do-discord).
+- **Decisão humana:** quando o executor não pode decidir (jurídico, tributário, acesso, custo), ele bloqueia a issue com uma pergunta e opções. A resposta chega pelo Discord e destrava a issue.
+- **Relatos de QA:** a pessoa de QA relata com `/qa` ou no canal `qa`; o agente investiga e cria as issues no Backlog.
+- **Operação:** pausar a fila, drenar, reabrir o disjuntor, olhar a saúde das raias. Comandos do bot em [O bot do Discord](/esteira-iplan/bot-do-discord).
 
-## Ver também
-
-- [O caminho de uma issue](/esteira-iplan/caminho-de-uma-issue): colunas, campos e um caso real
-- [Fila e delegação](/esteira-iplan/fila-e-delegacao): como a issue chega ao executor
-- [Glossário e limites](/esteira-iplan/glossario-e-limites): termos usados

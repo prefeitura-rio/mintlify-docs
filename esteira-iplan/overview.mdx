@@ -1,40 +1,34 @@
 ---
 title: "Esteira IPLAN"
-description: "Documentação interna da Esteira IPLAN para quem faz QA, desenvolvimento e operação. Uso restrito; comece pela visão geral."
+description: "Como o trabalho de software da IPLAN sai de uma demanda e chega ao staging sem uma pessoa no meio: quem faz o quê, em que ordem, com que regras e onde a QA enxerga cada passo."
 noindex: true
 ---
 
-> Uso restrito. Esta documentação descreve o funcionamento interno da esteira, incluindo pontos de segurança. Não circule fora de um grupo restrito. Nomes de variáveis de ambiente aparecem; valores de segredos nunca.
+Como o trabalho de software da IPLAN sai de uma demanda e chega ao staging sem uma pessoa no meio: quem faz o quê, em que ordem, com que regras e onde a QA enxerga cada passo.
 
-A Esteira IPLAN recebe trabalho de desenvolvimento e de operação da IplanRio, entrega com agentes de IA e só pede pessoa em poucos pontos. Os agentes pegam a issue no It's a Plan, implementam, abrem o PR, passam por revisão, são homologados em staging e levam a issue a Done. O Maestro coordena a fila, o merge, o deploy e a validação; o Discord é a interface com as pessoas.
+Nota Carioca v2 · SISGEN v2 · 10/12/2026 · uso restrito
 
-Este material é para quem faz QA, desenvolvimento e operação com a esteira. Comece por [Visão geral](/esteira-iplan/visao-geral) e [O caminho de uma issue](/esteira-iplan/caminho-de-uma-issue). Quem faz QA vai direto a [O que a QA faz na esteira](/esteira-iplan/qa-na-esteira).
+> **Uso restrito.** Este documento descreve o funcionamento interno da esteira, incluindo pontos de segurança. Não circule fora de um grupo restrito e não o publique em canal aberto. Nomes de variáveis de ambiente aparecem; valores de segredos nunca.
 
-## Escopo e limites
+> **O que este documento é.** Foi montado lendo o código e a documentação do repositório `prefeitura-rio/esteira` (commit 768118d, somente leitura, nada foi executado) e conferido no It's a Plan com a issue real SISG-1181. **Limites:** os exemplos de execução dos agentes ([capítulo 10](/esteira-iplan/agentes)) são ilustrativos, montados a partir dos formatos; os modelos de comentário do protocolo ([capítulo 9](/esteira-iplan/protocolo-dos-agentes)) são exemplos montados por agente; as telas do Discord ([capítulo 8](/esteira-iplan/bot-do-discord)) foram reconstruídas do código e dos testes, porque não temos acesso ao Discord; as fontes do [capítulo 4](/esteira-iplan/merge-trem-deploy-validacao) citam arquivo e função, nem sempre a linha.
 
-- Fonte: código e documentação do repositório `prefeitura-rio/esteira` (commit `768118d`, somente leitura, nada foi executado), conferidos no It's a Plan com a issue real SISG-1181.
-- Os exemplos de execução dos agentes ([Os agentes, um a um](/esteira-iplan/agentes)) são ilustrativos, montados a partir dos formatos.
-- Os modelos de comentário do [protocolo](/esteira-iplan/protocolo-dos-agentes) são exemplos montados por agente.
-- As telas do [Discord](/esteira-iplan/bot-do-discord) foram reconstruídas do código e dos testes, porque não houve acesso ao Discord.
-- As fontes de [Merge, trem, deploy e validação](/esteira-iplan/merge-trem-deploy-validacao) citam arquivo e função, nem sempre a linha.
+## Por onde começar
+
+- **Capítulo 1: [Visão geral](/esteira-iplan/visao-geral).** Peças, papéis e o mapa da esteira em um diagrama.
+- **Capítulo 2: [O caminho de uma issue](/esteira-iplan/caminho-de-uma-issue).** Colunas, campos e um caso real, minuto a minuto (SISG-1181).
+- **Capítulo 3: [Fila e delegação](/esteira-iplan/fila-e-delegacao).** Quem entra no Todo, quem pega, quando retoma.
+- **Capítulo 4: [Merge, trem e validação](/esteira-iplan/merge-trem-deploy-validacao).** Como o PR vira main e vira staging.
+- **Capítulo 12: [O que a QA faz](/esteira-iplan/qa-na-esteira).** Relatar, responder perguntas, o que não esperar.
+- **Capítulo 13: [Glossário e limites](/esteira-iplan/glossario-e-limites).** Termos e o que o documento não prova.
 
 ## Como ler
 
-Cada seção técnica segue o mesmo molde: para que serve, quando acontece, passo a passo, regras e números, e fonte. Os blocos em citação têm sempre o mesmo sentido:
+Cada seção técnica segue o mesmo molde: **para que serve**, **quando acontece**, **passo a passo**, **regras e números** e **fonte**. Os trechos em citação têm sempre o mesmo sentido:
 
-> Regra: como o código decide. Vale como especificação.
+> **Regra.** Como o código decide. Vale como especificação.
 
-> Atenção: divergência entre documento e código, ou comportamento que surpreende.
+> **Atenção.** Divergência entre documento e código, ou comportamento que surpreende.
 
-> Exemplo: caso concreto com números.
+> **Exemplo.** Caso concreto com números.
 
-> QA vê: onde o assunto aparece na tela do It's a Plan, no Discord ou no GitHub.
-
-## Mapa das páginas
-
-| Grupo | Páginas |
-|---|---|
-| Visão geral | [Visão geral](/esteira-iplan/visao-geral), [O caminho de uma issue](/esteira-iplan/caminho-de-uma-issue) |
-| Funcionamento | [Fila e delegação](/esteira-iplan/fila-e-delegacao), [Merge, trem, deploy e validação](/esteira-iplan/merge-trem-deploy-validacao), [Vigias, saúde e incidentes](/esteira-iplan/vigias-saude-incidentes), [Contrato com o It's a Plan](/esteira-iplan/contrato-its-a-plan), [Execução do agente](/esteira-iplan/execucao-do-agente), [O bot do Discord](/esteira-iplan/bot-do-discord) |
-| Agentes | [Protocolo comum dos agentes](/esteira-iplan/protocolo-dos-agentes), [Os agentes, um a um](/esteira-iplan/agentes) |
-| Produtos e QA | [Produtos, raias, contas e release](/esteira-iplan/produtos-raias-release), [O que a QA faz na esteira](/esteira-iplan/qa-na-esteira), [Glossário e limites](/esteira-iplan/glossario-e-limites) |
+> **O que a QA vê.** Onde o assunto aparece na tela do It's a Plan, no Discord ou no GitHub.

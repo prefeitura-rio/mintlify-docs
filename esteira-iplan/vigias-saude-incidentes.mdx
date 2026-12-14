@@ -1,10 +1,8 @@
 ---
 title: "Vigias, saúde e incidentes"
-description: "O que a esteira observa sozinha (vigias, saúde e incidentes) e como se autocorrige. Cada vigia traz quando roda e o que faz ao disparar."
+description: "O que a esteira observa sozinha e como se auto-corrige."
 noindex: true
 ---
-
-> Uso restrito. Este capítulo descreve o funcionamento interno da esteira. Nomes de variáveis de ambiente aparecem; valores de segredos nunca.
 
 Esta parte descreve o que a esteira vigia sozinha, quando ela avisa uma pessoa e o que ela resolve sem ninguém. Tudo vem do código do Maestro (`maestro/*.py`), do bot (`bot/esteira_bot`), do contrato (`docs/contrato.md`, §5.5 e §11) e do protocolo da sentinela. Os números são os padrões do código; cada um tem uma variável `MAESTRO_*` que muda o valor no cluster, e esta documentação não sabe se algum foi mudado lá.
 
@@ -677,8 +675,3 @@ Se a branch não voltar em 4 h, o item `main-quebrada-prazo:<raia>` chega ao `pr
 - Não está claro quem eleva a prioridade do relato de deploy ("urgente" no protocolo, mas o código usa a padrão do projeto).
 - A localização e o conteúdo exato do `incident.update` do `main-quebrada` antes da confirmação não aparecem: antes de confirmar, nenhum incidente é aberto.
 - Não foi possível verificar nos arquivos lidos se os valores de `MAESTRO_*` no cluster diferem dos padrões.
-
-## Ver também
-
-- [Fila e delegação](/esteira-iplan/fila-e-delegacao): pausas, drenagem e disjuntor
-- [O bot do Discord](/esteira-iplan/bot-do-discord): onde os incidentes aparecem

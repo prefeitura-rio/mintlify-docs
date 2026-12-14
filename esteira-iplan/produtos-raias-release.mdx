@@ -1,10 +1,8 @@
 ---
 title: "Produtos, raias, contas e release"
-description: "Produtos, as 53 raias, contas de staging, release de produção, raia Terraform e pentest. Fecha com as divergências e dúvidas consolidadas."
+description: "As 53 raias, a anatomia de uma raia, Nota Carioca v2 e SISGEN v2."
 noindex: true
 ---
-
-> Uso restrito. Este capítulo descreve o funcionamento interno da esteira. Nomes de variáveis de ambiente aparecem; valores de segredos nunca.
 
 Este capítulo descreve a **configuração que decide o que a esteira faz com cada repositório**: quem agrupa quem (produtos), como cada repositório é tratado (raias), quem pode entrar no staging com qual conta, como algo chega à produção (release), como a infraestrutura é alterada (raia Terraform) e como um repositório novo entra sozinho. Tudo foi lido nos arquivos de `config/`, no código do Maestro (`maestro/`), do runner (`runner/`), do Terraform (`terraform/`) e nos documentos `docs/contrato.md`, `docs/guia-novas-raias-e-clusters.md` e `docs/plano-convergencia.md`. Onde o código e o texto divergem, o texto do código vale e a divergência aparece em `> Atenção:`.
 
@@ -741,8 +739,3 @@ Decisões do corte (03/11): homologação é a **validação 6.2**, ativa nas 22
 | 12 | Nota e SISGEN: sem release, sem `homologacao`, sem `decisao`. Se o pentest os cobre depende do Backstage, **não verificado** | produtos.json; contrato:381 |
 
 *Fonte: leitura cruzada dos arquivos citados em cada seção deste capítulo.*
-
-## Ver também
-
-- [Merge, trem, deploy e validação](/esteira-iplan/merge-trem-deploy-validacao): como cada raia entrega
-- [Glossário e limites](/esteira-iplan/glossario-e-limites): termos

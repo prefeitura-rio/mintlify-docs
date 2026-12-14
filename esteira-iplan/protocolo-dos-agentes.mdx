@@ -1,12 +1,10 @@
 ---
 title: "Protocolo comum dos agentes"
-description: "As regras que todo agente segue, seção por seção, com os modelos de comentário do protocolo."
+description: "As regras que todo agente segue, seção por seção."
 noindex: true
 ---
 
-> Como ler este capítulo. Os modelos de comentário apresentados como "literais" foram montados por agente a partir dos formatos do protocolo; servem de molde, não são cópia de comentário real.
-
-> Uso restrito. Este capítulo descreve o funcionamento interno da esteira. Nomes de variáveis de ambiente aparecem; valores de segredos nunca.
+> **Como ler este capítulo.** Os modelos de comentário que aparecem aqui como "literais" foram montados por agente a partir dos formatos do protocolo; servem de molde, não são cópia de comentário real.
 
 Este documento reproduz, regra por regra e na ordem do original, o arquivo `agents/protocolo.md` da Esteira IPLAN (387 linhas), mais o `AGENTS.md` da raiz do repositório da esteira. O protocolo é o que todo agente (executor, revisor, validador, integrador) segue; ele é instalado em `/etc/esteira/agents/protocolo.md` dentro de cada pod. As referências `protocolo.md linha N` apontam para o arquivo original.
 
@@ -1141,8 +1139,3 @@ preparo -> In Progress + Execução -> diagnóstico (logs, commits suspeitos, wo
 15. **Consertos têm prioridade** (9, 10, 11): conflito não mecânico volta ao executor; `Deploy quebrado` e `Main quebrada` são `urgent`, passam na frente e a raia inteira para até o conserto. Nunca se desfaz merge de suspeito sem a linha `Reverte: <KEY>`.
 
 > QA vê: ao revisar a esteira, compare o que o agente escreveu em `Plano`, `Entrega` e `Validação de Staging` com os formatos literais acima. Divergências recorrentes (SHA abreviado, `Faltou:` ausente, `Evidências:` com dado pessoal, campo gravado em execução anterior) são os defeitos de processo mais comuns.
-
-## Ver também
-
-- [Os agentes, um a um](/esteira-iplan/agentes): como cada papel aplica o protocolo
-- [Contrato com o It's a Plan](/esteira-iplan/contrato-its-a-plan): campos e comentários

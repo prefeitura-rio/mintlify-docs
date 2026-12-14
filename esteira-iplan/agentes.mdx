@@ -1,12 +1,10 @@
 ---
 title: "Os agentes, um a um"
-description: "Cada agente, um a um: procedimento, entradas, entregas, limites e recursos. Os exemplos de execução são ilustrativos."
+description: "Procedimento, entradas, entregas, limites e recursos de cada papel."
 noindex: true
 ---
 
-> Como ler este capítulo. Os exemplos de execução são ilustrativos: foram montados a partir dos formatos. O procedimento de cada agente vem das instruções reais.
-
-> Uso restrito. Este capítulo descreve o funcionamento interno da esteira. Nomes de variáveis de ambiente aparecem; valores de segredos nunca.
+> **Como ler este capítulo.** Os exemplos de execução são **ilustrativos**: foram inventados a partir dos formatos. O procedimento de cada agente vem das instruções reais.
 
 Este capítulo descreve o procedimento real de cada agente da esteira, na ordem em que uma issue passa por eles: a entrada do Jira cria o trabalho, o executor o implementa, o revisor 6.1 o confere, o validador 6.2 o homologa em staging, o integrador resolve conflitos, e os papéis de apoio (curadoria, QA, sentinela, revisor de PRs, release e pentest) cuidam do backlog, da qualidade, da infraestrutura e da produção. No fim há uma tabela comparativa.
 
@@ -1227,82 +1225,19 @@ Quantidade de agentes (`config/itsaplan/agentes.json`): 24 executores, 24 valida
 
 ## Tabela comparativa
 
-- **Entrada do Jira**
-  - Gatilho: cron a cada 2 h em dias úteis (07h às 19h BRT)
-  - Entra com: tickets do Jira mapeados em `jira.json`
-  - Sai com: issues no `Backlog` da raia com label `Jira` e campo `Jira`; comentário no Jira; resumo no `#jira`
-  - Modelo: Sonnet 5.5, `high`
-  - Quem supervisiona: `jira.json` (critérios); pessoas leem o `#jira`; Maestro devolve o andamento ao Jira
-- **Executor**
-  - Gatilho: delegação do Maestro (issue em `Todo`) ou devolução
-  - Entra com: issue, clone da raia, protocolo, `AGENTS.md`
-  - Sai com: PR, `Risco`, `PR`, `Revisão 6.1`, `SHA revisado`, `Entrega`, issue em `Aguardando Homologação`; ou bloqueio com tipo e pergunta
-  - Modelo: Sonnet 5.5, `xhigh`
-  - Quem supervisiona: revisor 6.1, guarda, Maestro (CI, merge)
-- **Revisor 6.1**
-  - Gatilho: subagente chamado pelo executor ou integrador
-  - Entra com: KEY, risco, PR, SHA (e SHA anterior, na integração)
-  - Sai com: `Revisão 6.1`, `SHA revisado`, comentário `Revisão`
-  - Modelo: Sonnet 5.5, `xhigh`
-  - Quem supervisiona: guarda e Maestro (leem os campos)
-- **Validador 6.2**
-  - Gatilho: delegação do Maestro depois do merge e do deploy
-  - Entra com: issue, `Entrega`, `Revisão`, `Homologação`, staging, contas reservadas
-  - Sai com: `Validação 6.2`, `SHA validado`, `Classificação 6.2`, comentário, evidências
-  - Modelo: Sonnet 5.5, `high`
-  - Quem supervisiona: Maestro (aplica o veredito); guarda
-- **Integrador**
-  - Gatilho: delegação do Maestro: conflito, deploy quebrado, main quebrada
-  - Entra com: issue devolvida, PR e branch
-  - Sai com: merge resolvido, nova 6.1, `Entrega`; ou label `Precisa de executor` e `Integração`
-  - Modelo: Sonnet 5.5, `xhigh`
-  - Quem supervisiona: revisor 6.1, Maestro, guarda
-- **Curadoria**
-  - Gatilho: cron por raia (1 ou 2 por dia) e `/curar`
-  - Entra com: `Backlog` e `Blocked` da raia, código, caderno e `Decisões`
-  - Sai com: resumo, bloco json de propostas, `Domínio` gravado, caderno
-  - Modelo: Sonnet 5.5, `high`
-  - Quem supervisiona: pessoas decidem pelos botões do `#curadoria`
-- **QA**
-  - Gatilho: cron por raia (1 a 3 por dia; Nota Carioca v2 3 por dia; SISGEN a cada 30 min), rodada extra do Maestro, relato delegado, menção
-  - Entra com: staging, código, Jira (leitura), caderno, relato
-  - Sai com: issues no `Backlog` da raia, caderno, resumo da rodada, `Pergunta` e `Conclusão`
-  - Modelo: Opus 5.5, `xhigh`
-  - Quem supervisiona: pessoas (pelo `#qa` e `/qa`); caderno; Maestro devolve o relato
-- **Sentinela**
-  - Gatilho: cron a cada 30 min; relato de infra; menção de `Nova raia`
-  - Entra com: clusters (leitura), `gcloud` e `bq`, `raias.json`, `esteira-incidentes`
-  - Sai com: `OK` ou `ALERTA`, incidentes no `OPS`, issues de correção, remediação mínima
-  - Modelo: Sonnet 5.5, `high`
-  - Quem supervisiona: plantão pelo `#incidentes`; Maestro (dedupe e rede de segurança)
-- **Revisor de PRs**
-  - Gatilho: cron às 12h, 15h e 18h BRT em dias úteis
-  - Entra com: PRs humanos abertos e não rascunho nas raias ativas
-  - Sai com: reviews no GitHub com marcador e resumo no Discord
-  - Modelo: Sonnet 5.5, `xhigh`
-  - Quem supervisiona: pessoas autoras dos PRs; regras de proteção do repositório
-- **Release**
-  - Gatilho: issue de release delegada (nasce do `/release`)
-  - Entra com: `Produto:`, plano determinístico, `Decisão` de pessoa
-  - Sai com: GitHub Releases por raia, `Release`, `Versões da release`, `Runs de produção`, `Versão de produção`
-  - Modelo: Sonnet 5.5, `xhigh`
-  - Quem supervisiona: pessoas (Publicar, Cancelar, Rollback, Manter); guarda
-- **Pentest**
-  - Gatilho: cron noturno às 01:00 BRT ou pedido por produto
-  - Entra com: catálogo Backstage, staging, caderno
-  - Sai com: propostas na resposta final; caderno
-  - Modelo: Sonnet 5.5, `xhigh` (orquestrador)
-  - Quem supervisiona: pessoas, pelos botões do `pentest`
-- **Automação (Maestro)**
-  - Gatilho: ciclo contínuo
-  - Entra com: issues em `Aguardando Homologação`, CI, deploy, vereditos
-  - Sai com: merge, `Homologação`, `Decisão`, `Retomada`, campo `Esteira`
-  - Modelo: sem modelo (determinístico)
-  - Quem supervisiona: operadores da esteira; `#precisa-de-voce`
+| Papel | Gatilho | Entra com | Sai com | Modelo | Quem supervisiona |
+|---|---|---|---|---|---|
+| Entrada do Jira | cron a cada 2 h em dias úteis (07h às 19h BRT) | tickets do Jira mapeados em `jira.json` | issues no `Backlog` da raia com label `Jira` e campo `Jira`; comentário no Jira; resumo no `#jira` | Sonnet 5.5, `high` | `jira.json` (critérios); pessoas leem o `#jira`; Maestro devolve o andamento ao Jira |
+| Executor | delegação do Maestro (issue em `Todo`) ou devolução | issue, clone da raia, protocolo, `AGENTS.md` | PR, `Risco`, `PR`, `Revisão 6.1`, `SHA revisado`, `Entrega`, issue em `Aguardando Homologação`; ou bloqueio com tipo e pergunta | Sonnet 5.5, `xhigh` | revisor 6.1, guarda, Maestro (CI, merge) |
+| Revisor 6.1 | subagente chamado pelo executor ou integrador | KEY, risco, PR, SHA (e SHA anterior, na integração) | `Revisão 6.1`, `SHA revisado`, comentário `Revisão` | Sonnet 5.5, `xhigh` | guarda e Maestro (leem os campos) |
+| Validador 6.2 | delegação do Maestro depois do merge e do deploy | issue, `Entrega`, `Revisão`, `Homologação`, staging, contas reservadas | `Validação 6.2`, `SHA validado`, `Classificação 6.2`, comentário, evidências | Sonnet 5.5, `high` | Maestro (aplica o veredito); guarda |
+| Integrador | delegação do Maestro: conflito, deploy quebrado, main quebrada | issue devolvida, PR e branch | merge resolvido, nova 6.1, `Entrega`; ou label `Precisa de executor` e `Integração` | Sonnet 5.5, `xhigh` | revisor 6.1, Maestro, guarda |
+| Curadoria | cron por raia (1 ou 2 por dia) e `/curar` | `Backlog` e `Blocked` da raia, código, caderno e `Decisões` | resumo, bloco json de propostas, `Domínio` gravado, caderno | Sonnet 5.5, `high` | pessoas decidem pelos botões do `#curadoria` |
+| QA | cron por raia (1 a 3 por dia; Nota Carioca v2 3 por dia; SISGEN a cada 30 min), rodada extra do Maestro, relato delegado, menção | staging, código, Jira (leitura), caderno, relato | issues no `Backlog` da raia, caderno, resumo da rodada, `Pergunta` e `Conclusão` | Opus 5.5, `xhigh` | pessoas (pelo `#qa` e `/qa`); caderno; Maestro devolve o relato |
+| Sentinela | cron a cada 30 min; relato de infra; menção de `Nova raia` | clusters (leitura), `gcloud` e `bq`, `raias.json`, `esteira-incidentes` | `OK` ou `ALERTA`, incidentes no `OPS`, issues de correção, remediação mínima | Sonnet 5.5, `high` | plantão pelo `#incidentes`; Maestro (dedupe e rede de segurança) |
+| Revisor de PRs | cron às 12h, 15h e 18h BRT em dias úteis | PRs humanos abertos e não rascunho nas raias ativas | reviews no GitHub com marcador e resumo no Discord | Sonnet 5.5, `xhigh` | pessoas autoras dos PRs; regras de proteção do repositório |
+| Release | issue de release delegada (nasce do `/release`) | `Produto:`, plano determinístico, `Decisão` de pessoa | GitHub Releases por raia, `Release`, `Versões da release`, `Runs de produção`, `Versão de produção` | Sonnet 5.5, `xhigh` | pessoas (Publicar, Cancelar, Rollback, Manter); guarda |
+| Pentest | cron noturno às 01:00 BRT ou pedido por produto | catálogo Backstage, staging, caderno | propostas na resposta final; caderno | Sonnet 5.5, `xhigh` (orquestrador) | pessoas, pelos botões do `pentest` |
+| Automação (Maestro) | ciclo contínuo | issues em `Aguardando Homologação`, CI, deploy, vereditos | merge, `Homologação`, `Decisão`, `Retomada`, campo `Esteira` | sem modelo (determinístico) | operadores da esteira; `#precisa-de-voce` |
 
 *Fonte: síntese dos capítulos acima*
-
-## Ver também
-
-- [Protocolo comum dos agentes](/esteira-iplan/protocolo-dos-agentes): regras comuns
-- [Execução do agente](/esteira-iplan/execucao-do-agente): como o agente roda

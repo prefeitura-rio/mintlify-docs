@@ -1,10 +1,8 @@
 ---
 title: "Execução do agente"
-description: "Como um agente roda: dispatcher, guarda, broker de token, anexos, isolamento e códigos de saída. Nomes de variáveis aparecem; valores de segredos nunca."
+description: "Dispatcher, guarda, broker de token, anexos, isolamento e códigos de saída."
 noindex: true
 ---
-
-> Uso restrito. Este capítulo descreve o funcionamento interno da esteira. Nomes de variáveis de ambiente aparecem; valores de segredos nunca.
 
 Uma execução (run) é uma única vez em que um agente trabalha numa issue: um executor implementando, um validador homologando em staging, o QA fazendo a rodada diária. Cada run vira um Job efêmero do Kubernetes (um pod que nasce, trabalha e some). Três peças de código cuidam disso:
 
@@ -43,86 +41,24 @@ Uma execução (run) é uma única vez em que um agente trabalha numa issue: um 
 
 Passo a passo, com o que cada um grava e os tempos limite:
 
-- **1**
-  - Componente: Runner
-  - Ação: Faz claim para o agente (`esteira-executor-3` etc.). Config: `outputFormat=opencode-json`, `concurrency` = `concorrencia` do papel (1; só o `qa` tem 2), `timeoutMs` = `timeoutMin` do papel
-  - O que grava e onde: Nada novo; passa `ITSAPLAN_RUN_ID`, `ITSAPLAN_TRIGGER`, `ITSAPLAN_ISSUE`, `ITSAPLAN_ISSUE_ID`, `ITSAPLAN_SYSTEM_PROMPT`, `ITSAPLAN_TIMEOUT_MS`, `ESTEIRA_AGENTE`, `ESTEIRA_PAPEL` e a tarefa no stdin
-  - Tempo limite: `timeoutMin` do papel (tabela da seção 2)
-- **2**
-  - Componente: `launch.mjs`
-  - Ação: Valida o papel; se não existe em `papeis.json`, sai 2. Se o Job `run-<runId>` já existe, adota
-  - O que grava e onde: Log `job.adotado`
-  - Tempo limite: nenhum
-- **3**
-  - Componente: `launch.mjs`
-  - Ação: Confere variáveis do dispatcher (`ESTEIRA_AGENTE_IMAGEM` ou `ESTEIRA_PENTEST_IMAGEM`, `BROKER_URL`, `BUCKET_SESSOES` se o papel tem sessão) e monta os dados do Secret
-  - O que grava e onde: Em memória
-  - Tempo limite: nenhum
-- **4**
-  - Componente: `launch.mjs`
-  - Ação: Lê a issue (com a chave do agente) para achar a raia ou, no release, o produto; calcula repos e permissões do token
-  - O que grava e onde: Em memória
-  - Tempo limite: falha: exit 7
-- **5**
-  - Componente: `launch.mjs`
-  - Ação: Calcula o prazo: `início + ITSAPLAN_TIMEOUT_MS - 60 s`
-  - O que grava e onde: Vai ao Job em `ESTEIRA_PRAZO_MS`
-  - Tempo limite: restar menos de 15 min: exit 9, Job não criado
-- **6**
-  - Componente: `launch.mjs`
-  - Ação: Espera os portões abrirem (seção 2)
-  - O que grava e onde: Cria o Secret de trava `lock-issue-<id>`
-  - Tempo limite: consulta a cada 15 s
-- **7**
-  - Componente: `launch.mjs`
-  - Ação: Cria o Secret `run-<runId>` e o Job `run-<runId>`; o Job vira dono do Secret
-  - O que grava e onde: Secret e Job em `esteira-agentes`
-  - Tempo limite: nenhum
-- **8**
-  - Componente: Kubernetes
-  - Ação: Agenda o pod no pool `workload=esteira-agentes` (gVisor), puxa a imagem `esteira-agente`
-  - O que grava e onde: Pod
-  - Tempo limite: `activeDeadlineSeconds` = prazo restante + 120 s
-- **9**
-  - Componente: `launch.mjs`
-  - Ação: Heartbeat: grava a anotação `esteira.prefeitura.rio/heartbeat` no Job
-  - O que grava e onde: Anotação do Job
-  - Tempo limite: a cada 60 s
-- **10**
-  - Componente: Guarda
-  - Ação: Lê o Secret montado, recusa começar com menos de 15 min, clona, retoma a sessão, prepara contexto e config do opencode
-  - O que grava e onde: Campo `Guarda` da issue
-  - Tempo limite: clone: 15 min
-- **11**
-  - Componente: Guarda
-  - Ação: Roda `opencode run --format json --auto`
-  - O que grava e onde: Campo `Sessão do executor`; sessão exportada ao GCS
-  - Tempo limite: aborta 5 min antes do prazo
-- **12**
-  - Componente: Guarda
-  - Ação: Confere o desfecho nos campos da issue; se incompleto e a sessão parou por erro, retoma uma vez
-  - O que grava e onde: Nada novo
-  - Tempo limite: uma retomada só
-- **13**
-  - Componente: Guarda
-  - Ação: Solta as contas de staging que sobraram, escreve `RESULTADO` e sai com o código
-  - O que grava e onde: Última linha do stderr
-  - Tempo limite: nenhum
-- **14**
-  - Componente: `launch.mjs`
-  - Ação: Lê o código do contêiner, solta a trava da issue, informa o disjuntor, repassa a linha `RESULTADO` por último
-  - O que grava e onde: `POST /breaker` no Maestro
-  - Tempo limite: nenhum
-- **15**
-  - Componente: Runner e It's a Plan
-  - Ação: Fecham o run; o It's a Plan dispara o webhook `agent_run.finished`
-  - O que grava e onde: Run `success`/`failed`/`canceled` com o erro = linha `RESULTADO`
-  - Tempo limite: entrega do webhook: 10 s, 8 tentativas
-- **16**
-  - Componente: Kubernetes
-  - Ação: Apaga o Job (e o Secret) depois de `ttlSecondsAfterFinished`
-  - O que grava e onde: nada
-  - Tempo limite: 3600 s (1 h)
+| # | Componente | Ação | O que grava e onde | Tempo limite |
+|---|---|---|---|---|
+| 1 | Runner | Faz claim para o agente (`esteira-executor-3` etc.). Config: `outputFormat=opencode-json`, `concurrency` = `concorrencia` do papel (1; só o `qa` tem 2), `timeoutMs` = `timeoutMin` do papel | Nada novo; passa `ITSAPLAN_RUN_ID`, `ITSAPLAN_TRIGGER`, `ITSAPLAN_ISSUE`, `ITSAPLAN_ISSUE_ID`, `ITSAPLAN_SYSTEM_PROMPT`, `ITSAPLAN_TIMEOUT_MS`, `ESTEIRA_AGENTE`, `ESTEIRA_PAPEL` e a tarefa no stdin | `timeoutMin` do papel (tabela da seção 2) |
+| 2 | `launch.mjs` | Valida o papel; se não existe em `papeis.json`, sai 2. Se o Job `run-<runId>` já existe, adota | Log `job.adotado` | nenhum |
+| 3 | `launch.mjs` | Confere variáveis do dispatcher (`ESTEIRA_AGENTE_IMAGEM` ou `ESTEIRA_PENTEST_IMAGEM`, `BROKER_URL`, `BUCKET_SESSOES` se o papel tem sessão) e monta os dados do Secret | Em memória | nenhum |
+| 4 | `launch.mjs` | Lê a issue (com a chave do agente) para achar a raia ou, no release, o produto; calcula repos e permissões do token | Em memória | falha: exit 7 |
+| 5 | `launch.mjs` | Calcula o prazo: `início + ITSAPLAN_TIMEOUT_MS - 60 s` | Vai ao Job em `ESTEIRA_PRAZO_MS` | restar menos de 15 min: exit 9, Job não criado |
+| 6 | `launch.mjs` | Espera os portões abrirem (seção 2) | Cria o Secret de trava `lock-issue-<id>` | consulta a cada 15 s |
+| 7 | `launch.mjs` | Cria o Secret `run-<runId>` e o Job `run-<runId>`; o Job vira dono do Secret | Secret e Job em `esteira-agentes` | nenhum |
+| 8 | Kubernetes | Agenda o pod no pool `workload=esteira-agentes` (gVisor), puxa a imagem `esteira-agente` | Pod | `activeDeadlineSeconds` = prazo restante + 120 s |
+| 9 | `launch.mjs` | Heartbeat: grava a anotação `esteira.prefeitura.rio/heartbeat` no Job | Anotação do Job | a cada 60 s |
+| 10 | Guarda | Lê o Secret montado, recusa começar com menos de 15 min, clona, retoma a sessão, prepara contexto e config do opencode | Campo `Guarda` da issue | clone: 15 min |
+| 11 | Guarda | Roda `opencode run --format json --auto` | Campo `Sessão do executor`; sessão exportada ao GCS | aborta 5 min antes do prazo |
+| 12 | Guarda | Confere o desfecho nos campos da issue; se incompleto e a sessão parou por erro, retoma uma vez | Nada novo | uma retomada só |
+| 13 | Guarda | Solta as contas de staging que sobraram, escreve `RESULTADO` e sai com o código | Última linha do stderr | nenhum |
+| 14 | `launch.mjs` | Lê o código do contêiner, solta a trava da issue, informa o disjuntor, repassa a linha `RESULTADO` por último | `POST /breaker` no Maestro | nenhum |
+| 15 | Runner e It's a Plan | Fecham o run; o It's a Plan dispara o webhook `agent_run.finished` | Run `success`/`failed`/`canceled` com o erro = linha `RESULTADO` | entrega do webhook: 10 s, 8 tentativas |
+| 16 | Kubernetes | Apaga o Job (e o Secret) depois de `ttlSecondsAfterFinished` | nada | 3600 s (1 h) |
 
 > Exemplo: executor de 480 min inicia às 10:00:00. Prazo = 17:59:00. A guarda aborta a sessão às 17:54:00, resgata o trabalho, exporta a sessão e sai 9. O Job teria `activeDeadlineSeconds` de 28 860 s (prazo restante + 120 s) se criado sem espera nos portões. Se o executor ficou 2 h na fila dos portões, o Job nasce com prazo menor, não maior.
 
@@ -609,8 +545,3 @@ Config: o ConfigMap `esteira-config` leva todo `config/` (chave = caminho com `/
 - Texto das NetworkPolicies, definição do node pool gVisor e valores dos tetos de gasto do Bifrost: ficam em `prefeitura-rio/infra` e no Bifrost, não neste repositório.
 - Limite de tokens por run: não há no código lido; só o teto de gasto da chave.
 - O que a tela do run no It's a Plan mostra exatamente: a lista (estado, tentativas, tokens, erro) vem do contrato (§6, `agent_run.finished`), não de uma tela vista.
-
-## Ver também
-
-- [Protocolo comum dos agentes](/esteira-iplan/protocolo-dos-agentes): as regras do agente
-- [Os agentes, um a um](/esteira-iplan/agentes): cada papel
