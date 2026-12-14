@@ -1,0 +1,748 @@
+---
+title: "Produtos, raias, contas e release"
+description: "Produtos, as 53 raias, contas de staging, release de produção, raia Terraform e pentest. Fecha com as divergências e dúvidas consolidadas."
+noindex: true
+---
+
+> Uso restrito. Este capítulo descreve o funcionamento interno da esteira. Nomes de variáveis de ambiente aparecem; valores de segredos nunca.
+
+Este capítulo descreve a **configuração que decide o que a esteira faz com cada repositório**: quem agrupa quem (produtos), como cada repositório é tratado (raias), quem pode entrar no staging com qual conta, como algo chega à produção (release), como a infraestrutura é alterada (raia Terraform) e como um repositório novo entra sozinho. Tudo foi lido nos arquivos de `config/`, no código do Maestro (`maestro/`), do runner (`runner/`), do Terraform (`terraform/`) e nos documentos `docs/contrato.md`, `docs/guia-novas-raias-e-clusters.md` e `docs/plano-convergencia.md`. Onde o código e o texto divergem, o texto do código vale e a divergência aparece em `> Atenção:`.
+
+> Regra: o contrato (`docs/contrato.md`) é a fonte da intenção; `config/*.json` é o estado real. Quando os dois discordam, a configuração real é o que o Maestro executa, porque ele valida e carrega os arquivos na partida e **não sobe** se eles forem inválidos (falha fechada).
+
+Mapa do capítulo, em uma olhada:
+
+```text
+produto  ──agrupa──►  raia(s)  ──1 repo + perfis──►  GitHub (CI, merge)
+   │                    │                               │
+   │                    ├─ deploy: github-actions | flux | argocd | terraform | none
+   │                    ├─ validação 6.2 em staging (conta reservada do pool)
+   │                    └─ producao? ─► release (plano ─► gate ─► tag)
+   └─ homologacao? decisao?  (cargos do Discord)
+```
+
+---
+
+## 9.1 Produtos (`config/produtos.json`)
+
+**Para que serve.** Um produto agrupa raias. Ele é a unidade da **release de produção** e da **homologação humana**, e dá nome ao post, ao canal do Discord, ao card e ao `/status`.
+
+**Quando acontece.** O arquivo é lido na partida do Maestro e do bot. Não há passo em tempo de execução: a regra é de configuração.
+
+**Passo a passo (validação na partida).**
+
+1. O Maestro lê `raias.json` e monta a lista de ids existentes (ativos ou não).
+2. Para cada produto de `produtos.json`: confere `id` (`a-z0-9-`), `nome` não vazio, lista de raias não vazia.
+3. Confere que o `id` e o `nome` não se repetem, que cada raia citada existe em `raias.json` e que nenhuma raia está em dois produtos.
+4. Confere que **toda** raia de `raias.json`, ativa ou não, aparece em algum produto.
+5. Falhou qualquer uma: `ConfigError` e o Maestro não sobe.
+
+**Regras e números.**
+
+| Campo do produto | Obrigatório | Significado |
+|---|---|---|
+| `id` | sim | identificador estável (`a-z0-9-`); aparece em `Produto: <id>` da issue de release |
+| `nome` | sim | nome legível, único; usado no Discord |
+| `descricao` | não | texto livre |
+| `raias` | sim | ids de `raias.json`, **na ordem em que a release publica**; só entram na release as raias com `producao` |
+| `homologacao` | não | `{}` ou `{"cargo": "..."}`: o produto tem homologadores; cargo padrão `homologacao-<id>` |
+| `decisao` | não | `{}` ou `{"cargo": "..."}`: o produto tem quem decide por ele; cargo padrão `decisao-<id>` |
+| `decisao.raias` | não | lista não vazia, sem repetição, de raias **do próprio produto**; sem ela valem todas |
+
+| Número real (hoje) | Valor |
+|---|---|
+| Produtos | 31 |
+| Raias cobertas | 53 (todas) |
+| Maior produto | `superapp`, com 10 raias |
+| Produtos com `homologacao` | **nenhum** |
+| Produtos com `decisao` | 1 (`superapp`, só nas raias `superapp` e `portal-interno`) |
+| Produto `nota-carioca` | 1 raia: `nota-carioca-v2` |
+| Produto `sisgen` | 1 raia: `sisgen-v2` |
+| Produto `plataforma` | 10 raias: `infra`, `opencode-server`, `discord-management`, `ai-gateway`, `esteira`, `actions`, 3 templates, `charts` |
+
+> Regra: sem `homologacao`, a release do produto segue as regras de confirmação do contrato §3.3 (migração, major, commit sem issue). Com `homologacao`, **toda** release espera o **Publicar** de quem tem o cargo (ou de um admin). Hoje nenhum produto tem homologadores, então nenhum depende de clique de homologador.
+
+> Regra: raia que mergeia direto na branch de produção (GitOps sem staging à frente) não tem release nem gate: o `Done` pela IA encerra a entrega.
+
+**Exemplo.** O produto `superapp` lista dez raias na ordem `superapp`, `portal-interno`, `go-api`, `catalogo`, `heimdall`, `cerbos-ext-authz`, `app-rmi`, `url-shortener`, `app-busca-search`, `app-legacy-portals-redirect`. Uma release completa do superapp publicaria, nesta ordem, só as que têm `producao` (`superapp`, `portal-interno`, `go-api`, `catalogo`, `app-rmi`).
+
+**QA vê.** No Discord, o nome do produto no título do post e no card. Um produto com `decisao` ganha o canal `decisoes-<id>`; com `homologacao`, o canal `homologacao-<id>`. Como nenhum tem `homologacao`, esse canal por produto não existe hoje. Para Nota Carioca e SISGEN não há canal de produto algum: o `/status` mostra a raia sob o nome do produto.
+
+> Atenção: `plano-convergencia.md` fala em um "catálogo inicial" de ~10 produtos e 22 raias. O arquivo real tem 31 produtos e 53 raias; o texto é histórico (§9.10).
+
+*Fonte: docs/contrato.md:71-96; maestro/produtos.py:20-100; config/produtos.json:1-37*
+
+---
+
+## 9.2 Anatomia de uma raia (`config/raias.json`)
+
+**Para que serve.** Uma raia = uma **iniciativa** de um projeto do It's a Plan + um **repositório GitHub** + **perfis** de CI, deploy e validação. A raia de uma issue é a iniciativa dela. Issue do `DEV` sem iniciativa de raia fica **fora da esteira**: nunca é delegada nem mergeada (o Maestro avisa em `#precisa-de-voce` quando ela está na `Todo`).
+
+**Quando acontece.** O Maestro carrega o arquivo na partida (`Config.load_raias`, só as raias com `"ativa": true`, exatamente o booleano `true`). O sync com o It's a Plan (CronJob a cada 15 min) cria a iniciativa de cada raia. O runner lê o mesmo arquivo para montar o pod do agente (sidecars, `ambiente`, token). O bot gera as opções de comandos a partir dele.
+
+**Passo a passo (o que acontece com uma raia no tempo).**
+
+1. A entrada em `raias.json` é versionada por PR neste repositório.
+2. O deploy da esteira gera o ConfigMap `esteira-config` (todos os arquivos de `config/`).
+3. O Maestro valida a raia (formato, perfis, números); inválida = não sobe.
+4. O sync cria a iniciativa no projeto certo; o bot atualiza tags e opções de comando.
+5. A partir daí, issues da iniciativa entram na fila e seguem executor → PR → 6.1 → CI → merge → deploy → 6.2 → `Done`.
+
+**Todos os campos possíveis de uma raia.**
+
+Topo do arquivo:
+
+| Campo | Tipo | Significado |
+|---|---|---|
+| `time` | texto | time do It's a Plan (`IPLAN`) |
+| `projeto` | texto | projeto padrão das raias (`DEV`); obrigatório, o Maestro recusa sem ele |
+| `projetosOps` | lista | projetos sem raia de código (`["OPS"]`) |
+| `projetosCodigo` | lista | projetos de código além do padrão: hoje `NOTA` e `SISG` |
+| `raias` | lista | as 53 raias |
+
+Campos de cada raia (os que o Maestro carrega em `Raia.from_json`, mais os que só o runner, o bot ou o sync leem):
+
+| Campo | Tipo e padrão | Significado e regra de validação |
+|---|---|---|
+| `id` | texto, `a-z0-9-` | identidade estável; usada em controles, API, Discord, Jira, agendamentos. Único entre projetos |
+| `nome` | texto | nome **exato** da iniciativa; tag do fórum do Discord; único dentro do projeto |
+| `descricao` | texto | descrição da iniciativa |
+| `repo` | `owner/repo` | repositório GitHub; precisa conter `/` |
+| `branch` | texto, `main` | branch que a raia mira (a que o ambiente observa) |
+| `ativa` | booleano | só `true` carrega; qualquer outra coisa deixa a raia existir (a issue "tem raia") mas parada |
+| `projeto` | texto, padrão do topo | `DEV`, `OPS`, `NOTA`, `SISG`; maiúsculas |
+| `ci.perfil` | `checks` (padrão) ou `opcional` | `checks`: todos os checks do head concluídos com sucesso e pelo menos um; `opcional`: o que existir precisa passar, PR sem check entra. `fila` está reservado e **recusado** |
+| `ci.ignorar` | lista de nomes | checks que nunca fecham verde em PR do App (ex.: `sast`) |
+| `ci.obrigatorios` | lista, padrões com `*` | checks que precisam existir e passar |
+| `deploy.perfil` | `github-actions` (padrão), `flux`, `argocd`, `terraform`, `none` | como o Maestro sabe que o merge foi implantado |
+| `deploy.workflow` | arquivo | obrigatório em `github-actions`; é o run no push da branch |
+| `deploy.apps` | `{app: {jobs, caminhos}}` | só `github-actions`: apps esperados por merge (nenhuma raia usa hoje) |
+| `deploy.alvos` | lista | obrigatório em `flux` (`namespace/nome` da Kustomization) e `argocd` (nome da Application) |
+| `deploy.publicacao` | nome de arquivo `.yaml` | só GitOps: o workflow que publica o que o cluster aplica; falha de infra nele é reexecutada uma vez |
+| `deploy.terraform.projetos` | `{projeto: [unidades]}` | obrigatório em `terraform` |
+| `validacao.ativa` | booleano, `true` | `false`: `Done` logo após o deploy, sem 6.2 |
+| `validacao.staging` | URL ou `null` | superfície HTTP de staging |
+| `validacao.acesso` | `"cluster"` ou ausente | validador com ServiceAccount `esteira-sentinela` (leitura de cluster e GCP) |
+| `validacao.notas` | texto | roteiro do validador: fluxos, como provar o SHA, nomes (nunca valores) das credenciais |
+| `jira.comentar` | booleano, `true` | devolve comentários ao Jira |
+| `jira.transicoes` | `{evento: status}` | transições do Jira por evento |
+| `sidecars` | lista | contêineres auxiliares do pod do executor e do validador: `nome`, `imagem`, `env`, `porta` |
+| `ambiente` | `{NOME: valor}` | variáveis de repositório para o agente (`[A-Z][A-Z0-9_]*`, valor texto, nunca segredo) |
+| `producao` | `{workflow, healthUrl?, migracoes?}` | habilita release de produção; `workflow` dispara em `release: published` |
+| `caminhos` | lista de globs | únicos arquivos que um PR da raia pode mudar para o Maestro mergear (só a `esteira`) |
+| `novasRaias` | booleano | a raia recebe os itens `Nova raia` (só a `esteira`) |
+| `contextoOrganizacao` | booleano | token de contexto cobre toda a organização, só leitura |
+| `executoresMax` | inteiro ≥ 1 | teto de issues da raia nas mãos de executores |
+| `dominioMax` | inteiro ≥ 1 | teto de issues do mesmo `Domínio` em andamento |
+| `trem` | objeto | liga o trem de merge (detalhado abaixo) |
+| `qa` | objeto | liga o QA sob demanda: `agendamento`, `minimo`, `intervaloMin` (≥ 30) |
+
+Campos do `trem` (todos opcionais, menos `max`):
+
+| Campo | Faixa / padrão | Efeito |
+|---|---|---|
+| `max` | inteiro de 2 a 8 | quantos PRs prontos o trem junta por ciclo, com 1 CI e 1 deploy |
+| `profundidade` | 1, 2 ou 3 (padrão 1) | trens com membros abertos ao mesmo tempo (pipeline) |
+| `atualizarAcima` | inteiro ≥ 1, padrão 10 | PR mais de N commits atrás da branch é atualizado antes de entrar |
+| `atualizarParalelo` | inteiro ≥ 1, padrão 6 | quantas dessas atualizações ao mesmo tempo |
+| `atualizarPorArquivo` | `{teto, intervaloS}` (padrões 40 e 120) | só atualiza quem tem arquivo em comum com o que a branch mudou, ou passou do `teto`; no máximo uma atualização a cada `intervaloS` s; `teto` deve ser maior que `atualizarAcima` |
+| `sozinhos` | lista de padrões `fnmatch` | arquivos transversais: a entrega que muda um vai sozinha num trem |
+| `especulativo` | 0 ou 1 (padrão 0) | com 1, o trem seguinte roda o CI sobre a combinação do atual antes de ele mergear |
+
+> Regra: o `trem` só vale com `deploy.perfil` `flux` ou `argocd` **e** `ci.perfil = checks`. A raia Terraform nunca tem trem. Valor inválido, ou em raia de outro perfil, impede o Maestro de subir.
+
+> Regra: onde o campo é opcional e presente-mas-inválido (`executoresMax`, `dominioMax`, `trem`, `qa`, `caminhos`), o resultado é **falha de partida**, nunca "sem limite" em silêncio.
+
+**Exemplo.** Raia mínima de código com release (padrão do guia):
+
+```json
+{ "id": "go-api", "nome": "Go API", "repo": "prefeitura-rio/app-go-api",
+  "branch": "main", "ativa": true, "projeto": "DEV",
+  "ci": {"perfil": "checks", "ignorar": []},
+  "deploy": {"perfil": "github-actions", "workflow": "deploy-staging.yaml"},
+  "validacao": {"ativa": true, "staging": null, "acesso": "cluster", "notas": "..."},
+  "jira": {"comentar": true, "transicoes": {}}, "sidecars": [],
+  "producao": {"workflow": "release.yaml"} }
+```
+
+**QA vê.** A iniciativa no It's a Plan com o nome da raia; a tag no fórum do Discord; o `/status` com a raia, a fase de cada item e `executores: {em_andamento, max}`. Quando uma issue é barrada por limite de domínio, o `/status` mostra a causa `dominio`.
+
+> Atenção: campos suportados no código mas **sem uso hoje** nas 53 raias: `deploy.apps` (0), `producao.migracoes` (0), `qa.*` além das duas modernizações, `caminhos` e `novasRaias` (só a `esteira`). `ci.obrigatorios` só em 3 raias (`charts`, `app-legacy-portals-redirect`, `esteira`). Se aparecer teste que dependa deles, a configuração real não os exercita.
+
+*Fonte: docs/contrato.md:98-287; maestro/config.py:15-50, 80-335, 542-563; runner/lib/config.mjs:8-45*
+
+---
+
+## 9.3 As 53 raias
+
+**Para que serve.** Visão única do que é cada raia. A coluna **Valida** diz se há validação 6.2 em staging (`6.2`) ou não (`não`: `Done` logo após o deploy ou o merge); `+cluster` = `validacao.acesso` é `cluster`; `+URL` = há URL de staging. **CI**: `*` = tem `ci.obrigatorios`. **Prod.**: tem `producao` (release de produção).
+
+**Passo a passo (como ler).** Linha da raia → produto (quem a agrupa) → projeto (onde as issues moram) → perfil de deploy (como o Maestro sabe que implantou) → se tem 6.2.
+
+**Totais reais** (contados no arquivo): projetos `OPS` 27, `DEV` 24, `NOTA` 1, `SISG` 1. Deploy: `github-actions` 19, `none` 16, `flux` 11, `argocd` 6, `terraform` 1. CI: `checks` 34, `opcional` 19. Com 6.2: 36; sem 6.2: 17. Com `producao`: 7 (`superapp`, `portal-interno`, `go-api`, `catalogo`, `app-rmi`, `app-mcp-server`, `dashboard-whatsapp`).
+
+| # | Raia (id) | Produto | Proj. | Repositório | Branch | CI | Deploy | Valida | Prod. |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | catalogo | superapp | DEV | app-catalogo | main | checks | GHA deploy-staging.yaml | 6.2 +cluster | sim |
+| 2 | go-api | superapp | DEV | app-go-api | main | checks | GHA deploy-staging.yaml | 6.2 +cluster | sim |
+| 3 | ai-gateway | plataforma | OPS | ai-gateway | staging | checks | flux | 6.2 +cluster | - |
+| 4 | app-pic | pic | OPS | app-pic | staging | checks | flux | 6.2 +cluster | - |
+| 5 | app-compstat | compstat | OPS | app-compstat | staging | checks | argocd | 6.2 +cluster | - |
+| 6 | infopref-chat | infopref | OPS | infopref-chat-api | staging | checks | argocd | 6.2 +cluster | - |
+| 7 | bcadastro | bcadastro | OPS | api-bcadastro-interno | staging | checks | argocd | 6.2 +cluster | - |
+| 8 | rio-queue | rio-queue | OPS | rio-queue | master | checks | argocd | 6.2 +cluster | - |
+| 9 | whatsapp-chat-viewer | whatsapp-viewer | OPS | whatsapp-chat-viewer | main | opcional | argocd | 6.2 +cluster | - |
+| 10 | aepp | aepp | OPS | webapp-aepp-analise-eleitoral | main | checks | argocd | 6.2 +cluster | - |
+| 11 | app-caio-core | caio | OPS | app-caio-core | main | opcional | none | não | - |
+| 12 | app-suptm | suptm | OPS | app-suptm | staging | opcional | flux | 6.2 +cluster | - |
+| 13 | sala-pref | sala-pref | OPS | app-sala-pref | main | checks | flux | 6.2 +cluster | - |
+| 14 | salesforce-bridge | salesforce | OPS | salesforce-models-bridge | main | checks | flux | 6.2 +cluster | - |
+| 15 | opencode-server | plataforma | OPS | opencode-server | main | checks | flux | 6.2 +cluster | - |
+| 16 | discord-management | plataforma | OPS | discord-management | main | checks | flux | 6.2 +cluster | - |
+| 17 | mcp-triagem-smtr | triagem-smtr | OPS | mcp-triagem-smtr | main | checks | flux | 6.2 +cluster | - |
+| 18 | danfe-ai | danfe | OPS | danfe-ai | staging | opcional | none | não | - |
+| 19 | rio-ai | rio-ai | OPS | rio-ai | main | opcional | none | não | - |
+| 20 | url-shortener | superapp | OPS | url_shortener | main | checks | none | não | - |
+| 21 | data-catalog | data-catalog | OPS | data-catalog | master | checks | none | não | - |
+| 22 | ai-nota-fiscal | nota-fiscal | OPS | ai_nota_fiscal | master | opcional | none | não | - |
+| 23 | charts | plataforma | OPS | charts | main | checks* | none | não | - |
+| 24 | civitas-landing | civitas-landing | OPS | civitas-landing | main | opcional | none | não | - |
+| 25 | tabflow | tabflow | OPS | tabflow | main | opcional | none | não | - |
+| 26 | tabflow-backend | tabflow | OPS | tabflow-backend | master | checks | none | não | - |
+| 27 | plataforma-clima | plataforma-clima | OPS | plataforma-clima | staging | opcional | flux | 6.2 +cluster +URL | - |
+| 28 | infra | plataforma | OPS | infra | main | opcional | terraform | 6.2 +cluster | - |
+| 29 | superapp | superapp | DEV | superapp | main | checks | GHA deploy-staging.yaml | 6.2 +cluster +URL | sim |
+| 30 | portal-interno | superapp | DEV | portal-interno | main | checks | GHA deploy-staging.yaml | 6.2 +cluster +URL | sim |
+| 31 | heimdall | superapp | DEV | heimdall | staging | opcional | GHA build-container.yaml | 6.2 +cluster +URL | - |
+| 32 | cerbos-ext-authz | superapp | DEV | cerbos-ext-authz | staging | checks | GHA build-container.yaml | 6.2 +cluster +URL | - |
+| 33 | eai-gateway | eai | DEV | app-eai-agent-gateway | staging | opcional | GHA build-container.yaml | 6.2 +cluster +URL | - |
+| 34 | salesforce-api | salesforce | DEV | salesforce-integration-api | main | checks | GHA deploy-staging.yaml | 6.2 +cluster +URL | - |
+| 35 | app-rmi | superapp | DEV | app-rmi | main | checks | GHA deploy-staging.yaml | 6.2 +cluster +URL | sim |
+| 36 | rj-sms-subpav-osa-api | subpav | DEV | rj-sms-subpav-osa-api | staging | opcional | GHA build-docker.yaml | 6.2 +cluster +URL | - |
+| 37 | app-mcp-server | mcp | DEV | app-mcp-server | main | checks | GHA deploy-staging.yaml | 6.2 +cluster +URL | sim |
+| 38 | app-busca-search | superapp | DEV | app-busca-search | staging | opcional | GHA build-docker.yaml | 6.2 +cluster +URL | - |
+| 39 | actions | plataforma | DEV | actions | master | opcional | none | não | - |
+| 40 | python-projects-template | plataforma | DEV | python-projects-template | main | checks | none | não | - |
+| 41 | go-projects-template | plataforma | DEV | go-projects-template | main | checks | none | não | - |
+| 42 | typescript-projects-template | plataforma | DEV | typescript-projects-template | main | checks | none | não | - |
+| 43 | data-proxy | data-proxy | DEV | data-proxy | main | opcional | none | não | - |
+| 44 | dashboard-whatsapp | dashboard-whatsapp | DEV | dashboard-whatsapp | main | opcional | GHA deploy-staging.yaml | não | sim |
+| 45 | app-legacy-portals-redirect | superapp | DEV | app-legacy-portals-redirect | main | checks* | GHA deploy-staging.yaml | 6.2 +cluster +URL | - |
+| 46 | ato-api | ato | DEV | ato-api | staging | checks | GHA deploy-staging.yaml | 6.2 +URL | - |
+| 47 | ato-app | ato | DEV | ato-app | staging | checks | GHA deploy-staging.yaml | 6.2 +URL | - |
+| 48 | atlas-civitas-app | civitas-map | DEV | atlas-civitas-app | staging | opcional | GHA deploy-staging.yaml | 6.2 +URL | - |
+| 49 | prefect-rj-iplanrio | prefect | DEV | prefect_rj_iplanrio | master | checks | none | não | - |
+| 50 | atlas-civitas-api | civitas-map | DEV | atlas-civitas-api | staging | opcional | GHA ci.yaml | 6.2 +URL | - |
+| 51 | esteira | plataforma | OPS | esteira | main | checks* | GHA release.yml | 6.2 +cluster | - |
+| 52 | nota-carioca-v2 | nota-carioca | NOTA | nota-carioca-v2 | main | checks | flux | 6.2 +cluster +URL | - |
+| 53 | sisgen-v2 | sisgen | SISG | sisgen-v2 | main | checks | flux | 6.2 +cluster +URL | - |
+
+`GHA` = `github-actions`. Em `flux`/`argocd` a raia **observa a branch que o cluster aplica** (por isso `staging` ou `master` em várias). Em raias OPS com branch `staging`, o merge só chega ao cluster de staging; quando a branch da raia é a de produção (GitOps sem staging à frente), o merge **vai direto a produção** e a validação é feita em produção, só em leitura (contrato §3.1 e plano de convergência). Qual raia OPS está em cada caso não vem de um campo próprio da configuração; depende do que o cluster observa.
+
+**Regras e números.**
+
+| Tipo de raia | Perfil | Quando o Maestro dá por implantado |
+|---|---|---|
+| Código com staging por Actions | `github-actions` | run do `deploy.workflow` no push da branch, cujo `headSha` contém o merge, terminou `success` e cada app esperado teve job concluído |
+| GitOps Flux | `flux` | cada Kustomization com `lastAppliedRevision` (ou, com fonte OCI, `lastAppliedOriginRevision`) contendo o SHA do merge e `Ready = True` |
+| GitOps Argo CD | `argocd` | cada Application com `sync.revision` do merge, `Synced` e `Healthy` |
+| Terraform | `terraform` | plano por Job, aplicação com aprovação (§9.7) |
+| Sem deploy | `none` | `Done` logo após o merge, sem 6.2 |
+
+> Regra: cluster que não converge **não para a raia**: sem convergir em `ci_timeout`, o item vira `aguardando_cluster` (não ocupa a raia), o Maestro abre no `OPS` o relato `Relato: deploy de <raia> não convergiu (<sha7>)` (delegado à sentinela) e só depois de 24 h (`gitops_hold_max_s`) o item vira `parada`.
+
+> Regra: a falha **de código** num deploy de raia com trem não reverte ninguém: a raia entra em "modo de deploy quebrado" e o conserto, aberto para um integrador, fura a fila (contrato §5.4, passo 6).
+
+**Exemplo.** `heimdall` (superapp): branch `staging`, CI `opcional`, deploy por `build-container.yaml`, 6.2 com URL e cluster, sem `producao`. Um PR mergeado ali só vai a `Done` depois que o validador homologa o SHA.
+
+**QA vê.** `Esteira` (campo da issue) e o card no Discord mostram a fase (`na_fila`, `trem`, `pronta`, `deploy`, `validacao`, `aguardando_cluster`...). `Done` significa "homologado em staging", **nunca** "em produção".
+
+> Atenção: `url-shortener` (produto `superapp`) é uma raia do `OPS` com `deploy.perfil = none` e branch `main`: merge e `Done`, sem 6.2. Já `dashboard-whatsapp` tem `producao` mas `validacao.ativa = false`: não há 6.2, e a release dele não passa por validação.
+
+*Fonte: config/raias.json (contagens calculadas por leitura do JSON); docs/contrato.md:133-168; maestro/config.py:20-38*
+
+---
+
+## 9.4 As raias de Nota Carioca v2 e SISGEN v2
+
+**Para que serve.** São as duas **modernizações** (reescrita do legado em Go + Next.js). Têm projeto de código próprio no It's a Plan (`NOTA` e `SISG`, listados em `projetosCodigo`), staging real no GKE `iplanrio-infra`, e são as únicas raias com `executoresMax`, `dominioMax`, `trem` e `qa` sob demanda.
+
+**Quando acontece.** Toda issue do projeto `NOTA` (ou `SISG`) na iniciativa da raia, da `Todo` ao `Done`.
+
+**Passo a passo (vida de uma issue nestas duas raias).**
+
+1. Issue nasce no `Backlog` (QA contínuo, curadoria, portabilidade do legado ou pessoa) e sobe para `Todo` quando a raia tem vaga (teto de executores e de domínio).
+2. O Maestro delega a um executor. Ele implementa, abre o PR (`<projeto minúsculo>-<n>-<slug>`, ex. `nota-...`) e pede a revisão 6.1.
+3. Entrega válida: 6.1 aprovada e CI do head começado, sem check vermelho. O Maestro (não o executor) espera o CI.
+4. O PR entra num **trem de merge**: até 8 entregas, um CI na combinação, um deploy. Com `especulativo = 1`, o trem seguinte já roda o CI sobre a combinação do atual.
+5. Merge (squash). O workflow `deploy-staging.yaml` publica as imagens `:<SHA>` e o artefato OCI; o Flux aplica a Kustomization.
+6. Maestro confere `lastAppliedOriginRevision` e `Ready`. Implantado: validação 6.2 em paralelo para os membros do trem, com contas reservadas do pool.
+7. `APROVADO` → `Done`. Reprovado → volta ao executor (a 2ª reprovação para para decisão humana).
+8. Conflito com a branch: devolução a um **integrador** (pool próprio, fora do teto de executores).
+
+**Regras e números.**
+
+| Parâmetro | `nota-carioca-v2` | `sisgen-v2` |
+|---|---|---|
+| Projeto / iniciativa | `NOTA` / "Nota Carioca v2" | `SISG` / "SISGEN v2" |
+| Repositório / branch | `prefeitura-rio/nota-carioca-v2` / `main` | `prefeitura-rio/sisgen-v2` / `main` |
+| Produto | `nota-carioca` | `sisgen` |
+| CI | `checks`, `ignorar` vazio, sem `obrigatorios` (vale qualquer check, mas pelo menos 1) | idem |
+| Deploy | `flux`, alvo `nota-carioca-staging/nota-carioca-v2`, `publicacao` `deploy-staging.yaml` | `flux`, alvo `sisgen-staging/sisgen-v2`, `publicacao` `deploy-staging.yaml` |
+| Staging | `https://nota-carioca.staging.iplan.dados.rio` (API em `/v1/`) | `https://sisgen.staging.iplan.dados.rio` (API em `/v1/`) |
+| Login de staging | Keycloak próprio de staging, realm `nota` (nunca gov.br nem Identidade Carioca) | Keycloak próprio, realm `sisgen` |
+| `validacao.acesso` | `cluster` (leitura do cluster, só leitura) | `cluster` |
+| `executoresMax` | **4** | **6** |
+| `dominioMax` | **3** | **3** |
+| `trem.max` / `profundidade` | 8 / 3 | 8 / 3 |
+| `atualizarAcima` / `atualizarParalelo` | padrões: 10 / 6 | 10 (padrão) / **12** |
+| `atualizarPorArquivo` | `teto` 40, `intervaloS` 120 | idem |
+| `trem.especulativo` | 1 | 1 |
+| `trem.sozinhos` | nenhum | 21 padrões (testes e configs transversais do frontend, mais um teste de segurança do backend) |
+| QA sob demanda | `qa-nota-carioca-v2`, mínimo **10**, intervalo 120 min | `qa-sisgen-v2`, mínimo **8**, intervalo 120 min |
+| Cron do QA (UTC) | `0 2,8,23 * * *` (3 por dia) | `10,40 * * * *` (a cada 30 min) |
+| Curadoria (UTC) | `30 10 * * *` | `30 9 * * *` |
+| `jira.comentar` | **false** | **false** |
+| Entrada do Jira | sim: mapeada ao projeto `NFSE` | **não** (fora de `jira.json`) |
+| `contextoOrganizacao` | true (lê a organização inteira, só leitura) | true |
+| Sidecar | `postgres:17-alpine`, porta 5432, banco `notacarioca`, `fsync=off` | `postgres:17-alpine`, porta 5432, banco `sisgen`, `fsync=off` |
+| `ambiente` | `NOTA_TEST_DATABASE_URL` (Postgres do sidecar) | `SISGEN_TEST_DATABASE_URL` |
+| `producao` | **ausente** | **ausente** |
+
+Os 10 executores ativos estão divididos entre as duas (4 + 6). Os outros 14 estão **pausados** no Maestro desde 09/12/2026 para conter custo (PRAIA-206). O integrador **não conta** nesse teto.
+
+> Regra: `dominioMax` olha o campo `Domínio` da issue. Issue sem `Domínio` ou com `transversal` não conta nem é barrada. A issue que **já conta** nunca é barrada (a devolvida por conflito, por exemplo, passa direto), porque barrá-la só atrasaria o conserto de um PR aberto.
+
+> Regra: o sidecar de Postgres tem `fsync=off`, `full_page_writes=off` e `synchronous_commit=off`: serve só a testes, é descartável, e não é o banco de staging. Os testes de integração leem `NOTA_TEST_DATABASE_URL` / `SISGEN_TEST_DATABASE_URL`, que já vêm definidas no pod.
+
+> Regra: o staging recebe, a cada deploy, o Job `migrate`: roda `migrate up` e regrava a carga de demonstração **sintética**. No SISGEN, além das secretarias `91` a `96` com "Demonstração" no nome, o staging tem **dados reais do legado** (carregados à parte, só por Job pedido por uma pessoa, nunca a cada deploy). Por isso o validador e o QA do SISGEN nunca copiam dado pessoal.
+
+**Exemplo (versão abreviada, nota-carioca-v2).**
+
+```json
+{ "id": "nota-carioca-v2", "projeto": "NOTA", "branch": "main",
+  "ci": {"perfil": "checks", "ignorar": []},
+  "deploy": {"perfil": "flux", "alvos": ["nota-carioca-staging/nota-carioca-v2"],
+             "publicacao": "deploy-staging.yaml"},
+  "validacao": {"ativa": true, "acesso": "cluster",
+                "staging": "https://...", "notas": "..."},
+  "jira": {"comentar": false, "transicoes": {}},
+  "sidecars": [{"nome": "postgres", "imagem": "postgres:17-alpine", "porta": 5432}],
+  "contextoOrganizacao": true, "executoresMax": 4, "dominioMax": 3,
+  "trem": {"max": 8, "profundidade": 3, "especulativo": 1,
+           "atualizarPorArquivo": {"teto": 40, "intervaloS": 120}},
+  "qa": {"agendamento": "qa-nota-carioca-v2", "minimo": 10, "intervaloMin": 120} }
+```
+
+**Exemplo (versão abreviada, sisgen-v2).**
+
+```json
+{ "id": "sisgen-v2", "projeto": "SISG", "branch": "main",
+  "deploy": {"perfil": "flux", "alvos": ["sisgen-staging/sisgen-v2"],
+             "publicacao": "deploy-staging.yaml"},
+  "jira": {"comentar": false, "transicoes": {}},
+  "executoresMax": 6, "dominioMax": 3,
+  "trem": {"max": 8, "profundidade": 3, "atualizarParalelo": 12, "especulativo": 1,
+           "atualizarPorArquivo": {"teto": 40, "intervaloS": 120},
+           "sozinhos": ["frontend/src/**/politica-*.test.ts", "...21 padrões..."]},
+  "qa": {"agendamento": "qa-sisgen-v2", "minimo": 8, "intervaloMin": 120} }
+```
+
+**QA vê.**
+
+- No It's a Plan, as duas raias aparecem nos projetos `NOTA` e `SISG`, não no `DEV`.
+- No `/status`: `executores: {em_andamento, max}` (4 e 6) e `dominios: {max: 3, em_andamento: {<domínio>: [KEYs]}, aguardando: [...]}` com a causa `dominio` para quem espera.
+- O trem aparece no card da issue como fase `trem` (campo `Esteira`), com o lote de PRs que mergeia junto.
+- A rodada do QA do SISGEN a cada 30 min alterna **portabilidade** (cabeçalho de rodada sob demanda ou horas 00, 05, 11 e 16 UTC) e **qualidade** (staging em rodízio de telas, duas larguras, temas claro e escuro, até 20 min).
+- Nenhuma delas tem release de produção (§9.6).
+
+> Atenção: o contrato (§3.1, linha 171) diz que **só a `sisgen-v2`** não usa o Jira. Isso vale para a **entrada** (a `nota-carioca-v2` está em `jira.json` com o projeto `NFSE`). Mas `jira.comentar = false` está **nas duas**: a nota importa tickets do Jira e **não devolve** nada a ele. O teste `ops/tests/test_config_real.py:107-118` só confere as raias fora do mapa; a `comentar: false` da nota não é descrita no contrato. É decisão não documentada, ou lacuna do texto. Dúvida em aberto.
+
+> Atenção: a nota de validação da `nota-carioca-v2` cita contas **Contribuinte e Fiscal**, mas existe também o pool **Tomador** (seis contas, desde 26/11, contrato §3.2:337). O próprio `AGENTS.md` do repositório da v2 fala só de Fiscal e Contribuinte. O validador acha as contas pelo documento de perfis, não pela nota, então o efeito é de texto desatualizado.
+
+*Fonte: config/raias.json:1527-1662; docs/contrato.md:216-287; config/itsaplan/agendamentos/qa-nota-carioca-v2.json, qa-sisgen-v2.json, curadoria-*.json; ops/tests/test_config_real.py:107-118, 150-166, 221-241*
+
+---
+
+## 9.5 Contas de staging por perfil e pools
+
+**Para que serve.** Os agentes que logam no staging (validador, QA e pentest) usam **contas sintéticas** de cada perfil. O documento `Perfis de staging para homologação` (projeto `DEV`, no It's a Plan) guarda as contas (tipo de role, módulo, usuário e senha). Para dois agentes **nunca usarem a mesma conta ao mesmo tempo** e para não esperarem demais, o perfil pode ter um **pool** de contas equivalentes, declarado em `config/contas.json`. **Senhas e usuários não ficam no repositório e este capítulo não os reproduz.**
+
+**Quando acontece.** Antes de qualquer login em staging pelo validador, QA ou pentest.
+
+**Passo a passo (reserva, uso, devolução).**
+
+1. O agente reserva o **perfil**, não a conta: `esteira-conta reservar "<Tipo> — <Módulo>"`, por exemplo o perfil Fiscal da Nota Carioca v2.
+2. O broker da esteira procura uma conta **livre** do pool do perfil (a trava de cada conta é um lease por execução, num Secret do Kubernetes). Perfil fora de `contas.json` vale como conta única, com o próprio nome.
+3. Há conta livre **e** o agente tem a vez: o broker responde com a conta (que pode ter nome diferente do perfil) e o agente entra com as credenciais **dessa** conta, que ele lê no documento.
+4. Todas ocupadas, ou há alguém à frente: o broker responde `409`/`na fila` e o `esteira-conta` repete a cada 15 s. Quem fica mais de 60 s sem consultar sai da fila.
+5. É uma conta por perfil por execução: reservar de novo devolve a mesma.
+6. Ao terminar: `esteira-conta liberar` com o nome da conta ou do perfil (`--todas` solta tudo; o pentest usa). A guarda solta o que sobrar no fim da execução, e a reserva de uma execução que acabou **se libera sozinha**.
+
+**Regras e números.**
+
+| Regra | Valor |
+|---|---|
+| Quem tem a vez (prioridade) | `validador` (2), depois `qa` e `pentest` (1), depois os demais papéis (0); entre iguais, quem chegou antes |
+| Com k contas livres | só os k primeiros da fila recebem; quem já tem a vez não a perde para quem chegou depois |
+| Repetição do `esteira-conta` | a cada 15 s |
+| Saída da fila | sem consultar por mais de 60 s |
+| Teto de espera | 15 min: o critério que precisa do perfil vira `INCONCLUSIVO` (protocolo, "Login em staging") |
+| Pentest | até 3 contas por rodada |
+| Falha fechada do `contas.json` | `contas` vazia, nome vazio, conta repetida no pool, nome em dois pools, campo desconhecido: o dispatcher **não sobe** |
+| `previstas` | contas já declaradas que ainda não existem; o broker **nunca** as entrega. Nenhum pool usa `previstas` hoje |
+
+**Pools reais** (`config/contas.json`; convenção: a primeira conta é o próprio perfil, as demais `<Tipo> N — <módulo>`):
+
+| Perfil (módulo) | Contas no pool |
+|---|---|
+| Fiscal — Nota Carioca v2 | 6 |
+| Contribuinte — Nota Carioca v2 | 6 |
+| Tomador — Nota Carioca v2 | 6 |
+| Administrador — SISGEN v2 | 2 |
+| Gestor — SISGEN v2 | 6 |
+| CRE — SISGEN v2 | 6 |
+| Unidade — SISGEN v2 | 6 |
+| Consulta — SISGEN v2 | 1 (fora do arquivo: perfil de conta única) |
+
+Cada conta k age no **conjunto de dados k** da carga de demonstração (ADRs `2026-11-25-contas-de-staging-em-conjuntos`, na v2 da nota, e `2026-11-27-contas-de-staging-em-conjuntos`, no SISGEN). No SISGEN, a jornada que cruza perfis (a unidade pede, a CRE confere, o gestor paga) usa o Gestor k, a CRE k e a Unidade k **do mesmo conjunto**. Administrador e Consulta, sem escopo de órgão, veem também os dados do legado.
+
+**Exemplo.** Seis validadores de um trem da `nota-carioca-v2` pedem o perfil Fiscal ao mesmo tempo. Cada um recebe uma conta distinta do pool de 6, e as 6 validações andam em paralelo. Antes dos pools, em 25/11, esse mesmo trem esperava a única conta 5 min na mediana (até 41 min) e houve `INCONCLUSIVO` por conta ocupada.
+
+**QA vê.** No documento de perfis, uma linha por conta. Na saída da validação 6.2 e no log do broker, a conta efetivamente usada ("conta reservada", "conta ocupada", "na fila"). Se um critério sai `INCONCLUSIVO` com "conta ocupada", o gargalo é o pool, não o código.
+
+> Atenção: a regra de trava vale por **conta**, mas o `esteira-conta` só é usado por agentes. Uma pessoa de QA que logue manualmente com uma conta do pool **não ocupa** a trava e pode colidir com um validador no mesmo conjunto de dados. O contrato não descreve proteção contra isso.
+
+> Atenção: segredos de repositório como as variáveis `NOTACARIOCA_ORACLE_*` estão listadas em `papeis.json` nos papéis `executor` e `qa` (não por raia). O guia admite isso como lacuna conhecida nº 3 ("segredo de homologação não é por raia"). Aqui só os **nomes** são relevantes; valores nunca ficam no repositório.
+
+*Fonte: docs/contrato.md:327-353; config/contas.json:1-70; runner/lib/pool-conta.mjs:4-86; runner/lib/broker-contas.mjs:1-80; runner/lib/fila-conta.mjs:14-30; agents/pentest.md (passo 4)*
+
+---
+
+## 9.6 Release de produção, por produto ou por raia (`esteira-release`)
+
+**Para que serve.** Levar para produção o que já está **homologado em staging** (`Done`). Cada raia com `producao` recebe uma **GitHub Release** (tag `v<X.Y.Z>`) que dispara o workflow de produção dela. O agente `esteira-release` **executa um plano determinístico**; ele não decide versão, commit nem se precisa de confirmação.
+
+> Regra: **`Done` = em staging, homologado pela IA. Produção é outra etapa**, pedida por pessoa e (quando o plano pede) confirmada por pessoa.
+
+> Atenção: **Nota Carioca v2 e SISGEN v2 não têm release de produção implantada.** Confirmado no código: nenhuma das duas tem a chave `producao` em `raias.json` (linhas 1527-1662); `hasProduction` exige `producao.workflow` (`runner/lib/lanes.mjs:31`); o plano recusa o produto sem raia de produção (`plano.mjs:50-51`, exit 2); o comando `/release` do bot responde "não é um produto com release de produção" (`bot/esteira_bot/release_cmd.py:69-74`); e o launch do papel `release` falha fechado (exit 7). O `AGENTS.md` do repositório da v2 diz o mesmo: "a produção ainda não é implantada". Para as duas, o fim da esteira é o `Done` em staging.
+
+**Quando acontece.** Só quando uma pessoa com o cargo `maestri-admin` roda `/release produto:<id> [raia:<id>] [nivel:patch|minor|major]` no Discord.
+
+**Passo a passo.**
+
+```text
+/release ──► issue "Release: <produto> <data>" (In Progress, label Release)
+              │  (Produto: na 1ª linha; Raia: na 2ª só na unitária)
+              ▼
+        esteira-release-plano  (só lê; JSON)
+              │
+   ┌──────────┼──────────────────────────────────┐
+   │ publicar │ confirmar │ nada a publicar / aguardando validação
+   │          ▼           │ bloqueado: espera o run e refaz o plano
+   │   Release = aguardando confirmação  ── encerra a execução
+   │          │   bot: [Publicar] [Cancelar]  (canal do produto ou -releases)
+   │          ▼ Decisão publicar (gravada pelo bot com a chave da pessoa)
+   └──► refaz o plano: mesmo plano? publica : novo Plano de release
+              ▼
+     por raia, na ordem do produto:
+       gh release create v<X.Y.Z> --target <commit do plano> ──► run de produção
+       (acompanha o run até 45 min) ──► healthUrl 2xx em até 5 min
+              ▼
+   sucesso: Release = em produção, Versão de produção nas issues, Done
+   falha depois de trocar serviços: Release = falhou ──► [Rollback] [Manter]
+```
+
+1. **Gatilho.** `/release` cria a issue de release no `DEV` (iniciativa `Releases`, do mecanismo, nunca raia) e a delega ao `esteira-release`. Sem `raia:`, é a release completa; com `raia:`, é **unitária**.
+2. **Uma release aberta por produto.** A segunda (unitária ou completa) do mesmo produto é cancelada citando a aberta.
+3. **Plano.** `esteira-release-plano` calcula, por raia de produção, na ordem de `produtos.json`: versão em produção, commit, versão nova, issues, migrações e o que ficou de fora.
+4. **Confirmação.** `homologacao` no produto: sempre `confirmar`. Sem homologadores: `confirmar` só com migração nova (`producao.migracoes`), incremento **major** ou **commit que muda app sem issue** (`[KEY]` no título do PR); senão `publicar` (o `/release` já autorizou).
+5. **Gate.** Com `confirmar`, o agente grava `Release = aguardando confirmação` e **encerra**. O bot publica o plano com **Publicar** e **Cancelar**.
+6. **Publicação.** `gh release create` por raia (`--target` o commit do plano, `--latest`), segue o run de produção e o `healthUrl`.
+7. **Falha.** Antes de trocar serviços (runner, rede, registry): uma nova tentativa, depois `cancelada`. Depois de trocar serviços (passo de deploy, rollout, migração ou saúde): `falhou`, as raias seguintes **não** são publicadas, e o bot abre item em `#precisa-de-voce` com **Rollback** e **Manter**.
+
+**Regras e números.**
+
+| Regra | Valor |
+|---|---|
+| Versão em produção | tag do run **mais recente com sucesso** de `producao.workflow` com `event = release` (só o verde conta) |
+| Run de produção em andamento (qualquer evento) | **bloqueia** o plano |
+| Commit da release | o mais recente da branch em que **tudo** o que entrou desde a última release está `Done` e o `deploy.workflow` do commit terminou com sucesso |
+| Commit e o revert dele no intervalo | se anulam; se o revert ficou de fora, o commit sai junto |
+| Nível da versão | `feat!`/`BREAKING CHANGE` → major (minor enquanto a major é 0); `feat` → minor; o resto → patch; ou o nível pedido |
+| Primeira release (sem tag) | `v0.1.0`, seja qual for o nível pedido |
+| Tag existente | nunca reutilizada; a base é a maior tag `v<X.Y.Z>`, mesmo de release que não chegou a produção |
+| Muda app | com `deploy.apps`, caminho de algum app; sem o bloco, tudo exceto `docs/**` e `*.md` |
+| Primeira release | olha os 100 commits mais recentes da branch |
+| Resultado do plano | `publicar`, `confirmar`, `nada a publicar`, `aguardando validação`, `bloqueado` |
+| Prazo | o papel `release` tem `timeoutMin` 360; o agente exige **50 min por raia a publicar** antes de começar e de cada raia |
+| Acompanhar o run | até 45 min desde a publicação; para antes se faltarem menos de 25 min |
+| Saúde | HTTP 2xx em até 5 min, quando há `healthUrl` (hoje só `app-rmi` e `app-mcp-server`) |
+| Rollback | **só por decisão de uma pessoa**, na ordem inversa; reexecuta o run da versão anterior (se tem menos de 30 dias); com mais de 30 dias, release nova com o código antigo, **nunca com migração** |
+| Manter | a pessoa assume a versão nova; `Release = em produção` citando a falha |
+
+**Quem clica.**
+
+| Ação | Quem pode |
+|---|---|
+| `/release` | cargo `maestri-admin` |
+| **Publicar** (produto com homologadores) | quem tem o cargo de homologação do produto, ou admin |
+| **Publicar** (sem homologadores) | `maestri-admin` **com ID de admin** |
+| **Cancelar** | aplicado pelo bot (`Release = cancelada`, `Canceled`) |
+| **Rollback** / **Manter** | pessoa; o agente confere que o autor da `Decisão` é um membro humano do projeto e ignora escrita feita por conta de agente. O contrato não nomeia o cargo exato desses dois botões |
+
+**Fases do campo `Release`:** `preparando`, `aguardando confirmação`, `publicando`, `em produção`, `falhou`, `rollback`, `revertida`, `cancelada`, `nada a publicar`. A issue de release **nunca recebe** `Bloqueio` nem `Parado` (o Reenfileirar a entregaria a um executor).
+
+**Exemplo (registro de máquina que o bot lê, formato do contrato).**
+
+```text
+**Plano de release — DEV-123**
+Produto: superapp
+Raia: portal-interno (release unitária)
+Raias:
+- portal-interno: v0.8.1 (patch; produção em v0.8.0) commit 1a2b3c4d5e6f
+Issues: DEV-40, DEV-52
+Migrações: nenhuma
+Fora desta release: 9f8e7d6c5b4a (DEV-70 em Homologação)
+Confirmação: não necessária
+```
+
+**QA vê.** O card `releases` editado a cada fase (`/release_status` lista as abertas), o comentário `Plano de release — KEY`, o `Release — KEY` com o `Resultado:`, e nas issues entregues o campo `Versão de produção` (`<raia> v<X.Y.Z>`). A guarda confere na saída que `Release` bate com a coluna.
+
+> Atenção: a ordem das seções no arquivo é 3.0, 3.1, 3.2, **3.7**, 3.3, 3.4, 3.5, 3.6 (o pentest vem antes da release). É só ordem de arquivo; números e links valem.
+
+> Atenção: o texto do contrato diz que, com `homologacao`, toda release espera o clique do cargo do produto. Como **nenhum produto tem `homologacao`**, hoje o gate só existe nas regras de migração, major ou commit sem issue, e o clique é de admin.
+
+*Fonte: docs/contrato.md:388-484; runner/release/plano.mjs:47-71; raia.mjs:38-144; selecao.mjs:64-83; produto.mjs:10-52; semver.mjs:22-44; arquivos.mjs:2-45; agents/release.md:1-182; bot/esteira_bot/release_cmd.py:65-84; bot/esteira_bot/commands_release.py:27-44; config/papeis.json (release)*
+
+---
+
+## 9.7 Raia Terraform (`infra`, perfil `terraform`)
+
+**Para que serve.** Alterar a infraestrutura em `prefeitura-rio/infra` pelo mesmo fluxo de issue → PR → revisão, mas com **plano e aplicação por Job** e **aprovação humana** antes de tocar produção. Nenhum agente recebe as credenciais do Terraform: os Jobs são do Maestro, não do dispatcher.
+
+**Quando acontece.** Quando uma issue da raia `infra` (projeto `OPS`) tem entrega válida: 6.1 aprovada, checks do head verdes e o campo `Plano de infra` preenchido pelo executor (o que entra, muda e sai, recursos afetados e impactos em indisponibilidade, dados, custo, segurança e rollback). Sem ele, o PR volta.
+
+**Passo a passo.**
+
+```text
+entrega válida ──► plano_tf (Job tf-plan-<issue>-<sha7>, SA esteira-tf-plan)
+                      │  base = HEAD da main; candidato = main + merge do PR
+                      ▼ ESTEIRA_TF_RESULT {veredito, unidades, hash}
+   ok ─────────► aguardando_apply ── item tf:<KEY> em #precisa-de-voce
+   destrutivo ──►        │            [ Aprovar plano] [ Rejeitar]  (admin)
+   vazio / erro_codigo ► devolve ao executor     (preso ao hash do plano)
+   erro_infra ─► 1 nova tentativa; persistiu: Blocked + decisão humana
+                      ▼ Aprovar (e a vaga da raia livre)
+                  aplicando (Job tf-apply-<issue>-<sha7>, SA esteira-tf-apply)
+                      │ refaz o plano com os mesmos alvos; hash igual? aplica
+                      ▼
+             sucesso: merge squash do PR ──► validação 6.2 (só leitura)
+```
+
+1. O Job (`terraform/esteira_tf.py`, só stdlib, ferramentas `tofu`, `terragrunt`, `sops` fixadas na imagem `esteira-terraform`) clona o repositório nos dois SHAs. O candidato é `main` + merge do PR (**conflito = `erro_codigo`**).
+2. Baixa o `root.hcl` do repositório `prefeitura-rio/flakes` na revisão de `devenv.lock` (`TF_LIB`).
+3. Roda `terragrunt plan -refresh=false` por unidade na base e no candidato, depois `show -json`.
+4. **Alvos** = endereços cuja mudança planejada difere entre candidato e base (o que o PR muda). O que já aparece na base é **drift**: é só informativo e **nunca é aplicado**.
+5. Roda o plano final `plan -target=<alvo>... -out` no candidato e calcula o **hash** (sha256 dos alvos com ações e valores planejados, sensíveis mascarados).
+6. A última linha do stdout é `ESTEIRA_TF_RESULT <json>`. Nunca imprime o texto do plano nem valores; o stderr passa por `sanitizar` (remove linhas que parecem segredo, trechos de código e ANSI, no máximo 15 linhas).
+7. `ok` → comentário `**Plano Terraform — KEY**` na issue e no PR (por unidade: alvos e ações), fase `aguardando_apply` e item na caixa. A espera da pessoa fica **fora da vaga da raia**: as entregas seguintes planejam e esperam o clique, cada uma com o seu item.
+8. ** Aprovar plano** (`apply_tf:<KEY>`) e ** Rejeitar** (`reject_tf:<KEY>`) exigem `maestri-admin` e ID de admin e ficam **presos ao hash** que a pessoa viu: plano que mudou depois do clique não é aplicado.
+9. Aprovado e vaga livre: se a `main` andou, replaneja; hash igual ao aprovado, a aprovação vale ("Aprovação mantida") e aplica sem outro clique; hash diferente, a pergunta volta ("o plano mudou").
+10. Aplicação: `terragrunt apply` do arquivo de plano que acabou de gerar, unidade por unidade, na ordem declarada. Sucesso: o Maestro faz o merge (squash) e segue para a validação.
+
+**Regras e números.**
+
+| Regra | Valor |
+|---|---|
+| Vereditos do plano | `ok`, `vazio`, `destrutivo`, `erro_codigo`, `erro_infra` |
+| Vereditos da aplicação | `ok`, `plano_mudou`, `erro_aplicacao`, `erro_infra` |
+| `destrutivo` | algum alvo com `delete` ou `replace`; sai com o plano final e o `hash`, para uma pessoa aprovar |
+| Aplicação **automática** (sem clique) | **todas** as unidades com alvo são de staging (`<projeto>/<módulo>/stg`) **e** `Risco` Baixo ou Normal. Se há `delete`/`replace`, cada endereço precisa estar escrito literalmente no `Plano de infra` |
+| Espera o clique | qualquer alvo fora de staging (produção) ou `Risco` Alto |
+| Pausa da raia | com a esteira da raia pausada, a automática espera a retomada; ** Rejeitar** antes do tick seguinte vence |
+| Timeout do Job de plano | 1800 s (`MAESTRO_TF_PLAN_TIMEOUT_S`) |
+| Timeout do Job de aplicação | 3600 s (`MAESTRO_TF_APPLY_TIMEOUT_S`) |
+| `backoffLimit` do Job | 0; `lock-timeout` do state 5 min |
+| Concorrência | só um plano e só uma aplicação por vez (ocupam a vaga da raia) |
+| Falha na aplicação | roda **conferência** (`tf_conferencia.py`): `vazio` = aplicação completa, merge e segue; mesmo hash = nada aplicado, uma nova tentativa em nome de quem aprovou; outro plano ou erro = `parada` + incidente (**↩ Devolver ao executor**, **Retomar** ou **Liberar**) |
+| Rejeitar | decisão registrada, issue em `Blocked` com `Tipo de bloqueio = decisão humana`, PR aberto |
+| Validação reprovada depois de aplicar | devolve ao executor, **sem revert automático** (a infra já mudou; a correção é outro PR) |
+| Merge por fora no `infra` | só um aviso em `#resumo` (sem item e sem plantão); a esteira só aplica o que passa pelo botão |
+
+Projetos e unidades da raia (`deploy.terraform.projetos`):
+
+| Projeto | Unidades, em ordem de aplicação |
+|---|---|
+| `iplanrio-dia` | `gcp`, `k8s` |
+| `superapp` | `gcp/stg`, `k8s/stg`, `signoz/stg`, depois `gcp/prod`, `k8s/prod`, `signoz/prod` |
+| `infisical` | `gcp`, `infisical`, `k8s` |
+| `id-carioca` | `k8s/stg`, `k8s/prod` |
+| `kms` | `gcp` |
+
+PR que mexe fora desses diretórios é devolvido; o Job planeja só as unidades dos projetos que o PR toca (`TF_UNIDADES`, ex.: `superapp/k8s/stg`).
+
+**Exemplo.** Um PR muda um recurso só em `superapp/k8s/stg`, com `Risco: Normal`. O plano sai `ok` com 1 alvo e o `hash`; a regra automática vale e o Maestro aplica **sem clique**, e o comentário do plano diz por quê. O mesmo PR, com `Risco: Alto` ou tocando `superapp/k8s/prod`, espera o clique em ** Aprovar plano**.
+
+**QA vê.** O comentário `Plano Terraform — KEY` (alvos e ações por unidade, drift só em contagem), o campo `Esteira` (`plano`, `aguardando aplicação`, `aplicando`), o item `tf:<KEY>` no Discord e a decisão registrada ("aplicar o plano do commit `<sha>`"). Em staging com risco baixo, **não há** pedido de aprovação, apenas o comentário.
+
+> Atenção: o guia (`guia-novas-raias-e-clusters.md:44`) ainda diz que Terraform "ainda não é raia (fase 2)". É texto antigo: a raia `infra` existe e está ativa (`raias.json:787`).
+
+> Atenção: o plano usa `-refresh=false`: compara a configuração com o **state**, não com a infraestrutura real. Mudança num recurso de outro projeto (por exemplo `datario`, onde a conta do plano não tem leitura) falha **na aplicação**, por permissão, e vira incidente para pessoa.
+
+*Fonte: docs/contrato.md:486-575; terraform/esteira_tf.py:55-99; fluxo.py:79-132; plano.py:67-94; terragrunt.py:19-74; execucao.py:56-90; erros.py:12-147; configuracao.py:95-125; maestro/tf_estado.py:17-50; tf_jobs.py:90-110; maestro/config.py:409-410; config/raias.json:787-840*
+
+---
+
+## 9.8 Raia da própria esteira e raia nova automática
+
+**Para que serve.** Regra do operador: **quando uma raia não existe e chega algo, a raia é criada e o trabalho continua**, sem clique de ninguém, para qualquer repositório da organização `prefeitura-rio`. Não há agente novo: a própria esteira é uma raia (`esteira`) e criar raia é trabalho comum dela.
+
+**Quando acontece.** O QA, a sentinela ou a entrada do Jira acham trabalho de um repositório que não tem raia (nenhuma entrada de `raias.json`, ativa ou não, com aquele `repo`). Em vez de cancelar como "fora do escopo", eles criam a issue `Nova raia: <owner>/<repo>` e deixam a própria issue aberta e esperando.
+
+**Passo a passo.**
+
+1. Cria-se `Nova raia: <owner>/<repo>` no `Backlog` do `OPS`, iniciativa `Esteira`, com `Repositório:`, `Por quê:`, `Evidência:`, `Continua: DEV-191, OPS-12` (as issues que esperam; o It's a Plan não relaciona issues entre projetos, então é texto) e `Jira: <CHAVE>`.
+2. O executor (protocolo, seção 3.14) investiga o repositório alvo **só com leitura da organização** (`contextoOrganizacao`): stack, branch base, workflows, `k8s/`, README, testes. Rulesets, proteção de branch, CODEOWNERS e segredos o token não vê: ficam "não verificados" e viram pendência.
+3. Decide por investigação, sem perguntar: caso A (código com staging por Actions, `DEV`), caso B (GitOps que o Argo CD ou Flux do `iplanrio-infra` aplica, `OPS`) ou A com `deploy.perfil = none` (biblioteca sem staging).
+4. Edita **só** `config/raias.json`, `produtos.json`, `jira.json` e, no caso A, `config/itsaplan/agendamentos/qa-<id>.json` e `curadoria-<id>.json` copiados de uma raia existente (cron escalonado), e roda `deploy/gerar-config.sh`.
+5. Abre o PR (`Risco: Alto`), com 6.1 e CI. `just test` e `deploy/gerar-config.sh --check` precisam estar verdes.
+6. O que o GitHub App não consegue mudar no repositório alvo (bypass do App no ruleset da branch e das tags, `allow_squash_merge`, CODEOWNERS, credenciais de teste, staging, `AGENTS.md` sem comandos) vai na `Entrega` e vira a issue `Ajuste no repositório <repo>: ...` no `Backlog` do `OPS`, sem iniciativa. **A raia é criada mesmo assim.**
+7. Merge na `main` da esteira: o workflow `Release` publica as imagens e o artefato OCI e o Flux aplica. O validador confere, só em leitura, que a Kustomization `esteira/esteira` aplicou o SHA e está `Ready`, que o ConfigMap `esteira-config` traz a raia nova e que a iniciativa existe (o sync a cria em até 15 min; espera no máximo 25 min).
+8. **Continuação** (`maestro/continuacao.py`): com o item em `Done`, o Maestro lê `Continua:` e reativa cada issue aberta, **uma vez só**. Relato (label `Relato`): comentário `Raia criada — KEY` e nova delegação ao QA (ou à sentinela). Outras issues: comentário com a chave humana que menciona o agente dono. `Nova raia` cancelada não reativa nada.
+
+**Regras e números.**
+
+| Regra | Valor |
+|---|---|
+| Raia `esteira` | `OPS`, repo `prefeitura-rio/esteira`, produto `plataforma`, `main`, **produção direta** |
+| CI exigido | `*python`, `*node`, `*config`, `manifests`, `images (*)` |
+| Deploy | `github-actions`, workflow `release.yml`; o Flux aplica depois |
+| Validação | 6.2 só leitura no cluster (`acesso = cluster`); sem URL de staging |
+| `caminhos` (trava do Maestro, falha fechada) | `config/raias.json`, `config/produtos.json`, `config/jira.json`, `config/itsaplan/agendamentos/*`, `deploy/configuracao/*` |
+| O que fica **de fora** de `caminhos` | `papeis.json`, `agentes.json`, `discord.json`, código, workflows |
+| PR que muda arquivo fora dos padrões | **nunca é mergeado**: volta ao executor com a lista dos arquivos de fora (renomeação conta origem e destino; falha ao listar não deixa passar) |
+| Exceção | o PR de atualização do It's a Plan (`deploy/itsaplan.yaml`) é aberto e mergeado pelo próprio Maestro (`maestro/itsaplan_versao.py`), só se mudar exatamente a tag do chart |
+| `novasRaias` | só a `esteira`; `contextoOrganizacao` na `esteira`, na `nota-carioca-v2` e na `sisgen-v2` |
+| QA e curadoria da `esteira` | **não há agendamentos**: o sync cria a iniciativa e mais nada |
+
+**Fora do automático** (continua pedindo pessoa): mudança em `prefeitura-rio/infra`, segredo novo no Infisical, rede para staging interno, cluster novo, ajuste de ruleset ou configuração do repositório alvo e a release de produção da raia nova.
+
+**Exemplo.** Um relato do QA sobre `prefeitura-rio/rj-sms-subpav-osa-api` chega sem raia. Hoje esse repositório **tem** raia (`rj-sms-subpav-osa-api`, produto `subpav`, linha 36 da tabela §9.3). O caso que motivou o desenho (DEV-191) é descrito no `plano-convergencia.md` como o relato cancelado que "volta ao QA" depois da raia nova.
+
+**QA vê.** A issue `Nova raia: ...` na iniciativa `Esteira` do `OPS`; o PR com `Risco: Alto` mexendo só nos arquivos de `caminhos`; a nova iniciativa no It's a Plan em até 15 min depois do merge; issues `Ajuste no repositório ...` sem iniciativa para as pendências; e o comentário `Raia criada — KEY` no relato que esperava.
+
+> Atenção: o guia ainda lista a **lacuna 5** ("mais de 25 raias: trocar as opções fixas por autocomplete") como pendente. O bot já usa autocomplete (`bot/esteira_bot/autocomplete.py:1-21`, limite de 25 sugestões **filtradas**), e há 53 raias, então a lacuna está resolvida na prática. O guia também diz "nome da raia até 20 caracteres", mas `aepp` (29), `salesforce-bridge` (24) e `bcadastro` (21) passam disso: o teste só impõe o limite às raias de **código** (`ops/tests/test_config_real.py:68-69`); as três são do `OPS`.
+
+*Fonte: docs/contrato.md:591-628; docs/guia-novas-raias-e-clusters.md:299-359; config/raias.json:1483-1526; maestro/caminhos.py; maestro/continuacao.py*
+
+---
+
+## 9.9 Pentest autônomo (`esteira-pentest`)
+
+**Para que serve.** Testar a segurança do **staging** de um produto com a ferramenta Strix (pentest autônomo, caixa cinza: o código é clonado), e fazer a triagem dos achados contra o código e a infraestrutura. Só produz **propostas**; nunca abre issue.
+
+**Quando acontece.** Todo dia às 01:00 BRT (cron `0 4 * * *` UTC, agendamento `pentest.json`, projeto `OPS`, com `--todos`), escolhendo o próximo produto elegível; ou por pedido para um produto e modo específicos.
+
+**Passo a passo.**
+
+1. Descoberta: `esteira-pentest-alvo` lê o catálogo **Backstage** (`portal.git.iplan.rio`). **Sem metadados = sem pentest**: o produto termina `bloqueado_catalogo` e **não há fallback** para `raias.json` nem outra fonte.
+2. Cadência por `prefeitura.rio/criticidade`: `alta` a cada 7 dias, `media` a cada 14, `baixa` a cada 30 (e a rodada de `baixa` é pulada, `pulado_sem_mudanca`, se os SHAs de staging não mudaram).
+3. Reserva até 3 contas de staging pelo broker (§9.5), quando o login é gov.br/Keycloak.
+4. Roda o Strix só contra o `targets.txt` gerado (URLs de staging), com limite de turnos por modo (`quick`, `standard`, `deep`).
+5. Triagem de cada achado: confirma no código, no contexto da infra (Istio, WAF, Ingress) e contra duplicatas e decisões anteriores.
+6. Atualiza o `Caderno do pentest — <produto>` (documento do `OPS`), **sem tocar** em `## Decisões`.
+7. Responde com até 8 linhas e um bloco `json` (`status`, `produto`, `modo`, `data`, `shas`, `faltando`, `achados`).
+8. O bot publica cada achado em `pentest` com ** Abrir issue (Backlog)**, ** Urgente (Todo)** e ** Não elegível / By-design**; a issue só nasce pelo botão e a decisão é gravada em `## Decisões`.
+
+**Regras e números.**
+
+| Regra | Valor |
+|---|---|
+| Papel | `pentest`, imagem dedicada `esteira-pentest` (Strix, Caido e ferramentas ofensivas), `gvisor`, 2 CPU / 8Gi (limites 4 / 16Gi), 30Gi, `timeoutMin` 300 |
+| Escrita | só o caderno, exceto `## Decisões`; não cria branch, commit, PR nem issue |
+| Escopo | **só staging; nunca produção**, nem para "confirmar" achado |
+| Sigilo | chaves e contas de staging nunca aparecem em resposta, caderno, comentário ou arquivo que saia do pod |
+| `status` | `concluido`, `bloqueado_catalogo`, `pulado_sem_mudanca`, `falhou` |
+| `severidade` | `critical`, `high`, `medium`, `low`, `info` |
+| Falha do Strix | uma nova tentativa; persistindo, `falhou` |
+| Caderno | guarda as 40 rodadas mais recentes |
+| Prioridade nas contas | cede a conta ao validador que a espera |
+
+**Exemplo.** Rodada `deep` para um produto de criticidade `alta`: o Strix testa o staging, a triagem fica com 2 achados, o bot os posta em `pentest` e uma pessoa clica em ** Abrir issue (Backlog)** no primeiro e ** Não elegível** no segundo.
+
+**QA vê.** O canal `pentest` (achados e `bloqueado_catalogo` com o que falta no Backstage) e o `Caderno do pentest — <produto>` no `OPS`. Se Nota Carioca e SISGEN entram no pentest depende de existir um sistema deles com os metadados exigidos no Backstage. Isso **não foi verificado** (o contrato não lista produtos do pentest).
+
+> Atenção: o contrato (§3.7) nomeia dois segredos do papel (`STRIX_BIFROST_API_KEY` e `BACKSTAGE_TOKEN`), mas `config/papeis.json` lista **um terceiro** (`GITLAB_TOKEN`) que o texto não explica. Só o nome interessa aqui; o valor não é lido.
+
+> Atenção: `agents/pentest.md` manda a rodada noturna usar `--modo deep`, enquanto o contrato descreve a cadência por criticidade sem citar o modo da rodada noturna. Não são contraditórios, mas o modo noturno só aparece no protocolo do agente.
+
+*Fonte: docs/contrato.md:374-386; agents/pentest.md:1-67; config/papeis.json (pentest); config/itsaplan/agendamentos/pentest.json*
+
+---
+
+## 9.10 Plano de convergência: estado
+
+**Para que serve.** `docs/plano-convergencia.md` descreve como a esteira da IPLAN foi levada ao nível do "Maestro de referência" (workflow 3.0, produção do ALLIO), preparando **vários produtos** e a **homologação humana** na release. É um plano de execução, não a especificação: **quando divergem, o contrato vale**.
+
+**Quando acontece.** Já aconteceu. O corte (big-bang) foi em **03/11/2026** (seção "Decisões tomadas no corte (03/11)").
+
+**Passo a passo (as frentes).**
+
+| Frente | O que era | Estado segundo o texto |
+|---|---|---|
+| W0 | contrato, catálogo de produtos, validação de `produtos.json` na partida | entregue (a validação existe em `maestro/produtos.py`) |
+| W1 | fila, decisões e caixa (execução zumbi, pausa, Ciente, opções de 2 a 8, webhook) | descrita; não marcada como feita no texto |
+| W2 | invariantes da esteira (update-branch, checks obrigatórios, deploy esperado por app, revert) | descrita; as invariantes aparecem no contrato atual |
+| W2.1 | interface de estratégias de CI/deploy | **descartada** (refactor sem ganho) |
+| W3 / W3b | agentes: release por produto; opções, regra de IaC, trava por issue, trava por conta, evidências 6.2 | W3b marcada **feita**; release implementada (`runner/release/`) |
+| W4 | Discord (categoria privada, cargos, canais, card, resposta por texto) | descrita; o contrato §9 descreve o resultado |
+| W5 | homologação na release (canal por produto, Publicar/Reprovar) | implementada no bot, mas **nenhum produto a usa** |
+| W6 | infra: rota pública do webhook (`prefeitura-rio/infra#59`) | aplicada e mergeada (corte 03/11) |
+| W7 | corte e rollback | corte feito em 03/11; plano de rollback documentado |
+
+Decisões do corte (03/11): homologação é a **validação 6.2**, ativa nas 22 raias da época; `Done` só com `APROVADO`; raia que implanta direto em produção é validada em produção (só leitura); nenhum produto tinha `homologacao`; curadoria no modelo de referência (propostas na resposta final, sem issue âncora); QA sem raia investiga e descobre a raia; **raia nova automática** (branch `raia-nova-automatica`).
+
+**Regras e números.**
+
+| Item | Valor no plano | Valor hoje |
+|---|---|---|
+| Raias | 22 | 53 |
+| Produtos | ~10 no catálogo inicial | 31 |
+| Raias com 6.2 | 22 | 36 |
+| Produtos com `homologacao` | nenhum | nenhum |
+| Pendência de decisão | `OPS-41`, parada em `aguardando_apply` desde 30/10 | sem referência atual |
+
+**Exemplo.** A frente W5 prevê o canal `homologacao-<produto>` com roteiro de homologação. O código do bot e o contrato o suportam; como `produtos.json` não tem `homologacao` em nenhum produto, o canal **não é criado** para nenhum.
+
+**QA vê.** Nada diretamente: é um documento de projeto. Serve para entender **por que** a esteira é como é (rollback do corte, `convergencia` como branch, categoria "Maestro IPLAN" no Discord, `/limpar_legado`).
+
+> Atenção: o arquivo não tem marcação de pronto por frente (só W3b e o corte). Não dá para afirmar a partir dele que W1, W2, W4 e W5 estão 100% concluídas; o que se confirma é que **o comportamento que descrevem aparece no contrato e no código atuais**. A pendência `OPS-41` é de 30/10/2026 e não foi acompanhada.
+
+*Fonte: docs/plano-convergencia.md:1-195*
+
+---
+
+## 9.11 Divergências e dúvidas consolidadas
+
+| # | Divergência ou lacuna | Onde |
+|---|---|---|
+| 1 | Guia diz que Terraform "ainda não é raia"; a raia `infra` existe e está ativa | guia:44; raias.json:787 |
+| 2 | Guia lista "mais de 25 raias" como lacuna; o bot usa autocomplete e há 53 raias | guia:264; bot/autocomplete.py:1-21 |
+| 3 | Guia diz nome ≤ 20 caracteres; 3 raias do `OPS` passam (aepp 29, salesforce-bridge 24, bcadastro 21); o teste só cobre código | guia:219; test_config_real.py:68-69 |
+| 4 | `jira.comentar = false` na `nota-carioca-v2` não está descrito (o contrato só cita a `sisgen-v2`); a nota **importa** do Jira (`NFSE`) mas não devolve | contrato:171; raias.json:1527+ |
+| 5 | A nota de validação da `nota-carioca-v2` e o `AGENTS.md` dela omitem o perfil Tomador, que tem pool de 6 | raias.json (notas); contrato:337 |
+| 6 | `GITLAB_TOKEN` está em `papeis.json` no papel `pentest` e o contrato só nomeia dois segredos | papeis.json; contrato:377-378 |
+| 7 | Plano de convergência cita 22 raias e ~10 produtos; hoje são 53 e 31 | plano; raias.json |
+| 8 | Campos suportados e **sem uso** no config real: `deploy.apps`, `producao.migracoes`, `qa` fora das 2 modernizações | config.py; raias.json |
+| 9 | Seções do contrato fora de ordem (3.7 antes de 3.3) | contrato:374-388 |
+| 10 | Segredo de homologação não é por raia (lacuna 3 do guia): as variáveis do Oracle da nota valem para executor e QA de qualquer raia | guia:263; papeis.json |
+| 11 | Não está claro quem exatamente pode clicar em **Rollback** e **Manter** (o contrato fala em "pessoa") nem quem pode agir nos botões de `pentest` | contrato:444-449, 386 |
+| 12 | Nota e SISGEN: sem release, sem `homologacao`, sem `decisao`. Se o pentest os cobre depende do Backstage, **não verificado** | produtos.json; contrato:381 |
+
+*Fonte: leitura cruzada dos arquivos citados em cada seção deste capítulo.*
+
+## Ver também
+
+- [Merge, trem, deploy e validação](/esteira-iplan/merge-trem-deploy-validacao): como cada raia entrega
+- [Glossário e limites](/esteira-iplan/glossario-e-limites): termos

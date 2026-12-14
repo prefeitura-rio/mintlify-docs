@@ -1,0 +1,61 @@
+---
+title: "O que a QA faz na esteira"
+description: "O que a pessoa de QA faz na esteira: relatar defeito, responder perguntas dos agentes e o que acompanhar."
+noindex: true
+---
+
+> Uso restrito. Este capítulo descreve o funcionamento interno da esteira. Nomes de variáveis de ambiente aparecem; valores de segredos nunca.
+
+Fontes: qa.md (seções 1, 4, 5 e 6), protocolo.md (3.8, 8), contrato (seção 9, "QA", "Resposta pelo QA", "Permissões") e README (Primeira instalação, item 3).
+
+## Quem é quem
+
+- O **agente QA** (`esteira-qa`, qa.md) é um agente de LLM que roda rodadas agendadas e investiga relatos. Ele não substitui a pessoa de QA: explora, prova, registra e pergunta; **não implementa** e não vê produção.
+- A **pessoa de QA** é, no desenho da esteira, quem relata ao QA e responde às perguntas dele. O cargo do Discord que a representa é `esteira-operador`: "vê só o `#qa` e usa `/qa` e `/qa_status`" e responde a pergunta de uma issue bloqueada pelo `#qa`, numa mensagem que cite a issue (README, Primeira instalação, item 3; contrato, seção 9, "Permissões"). O cargo `maestri-admin` é o de quem opera a esteira e tem todos os comandos.
+
+## Canais e comandos
+
+- **`qa`** (canal de relatos): `/qa` ou uma mensagem no canal; cada relato ganha uma **thread** (contrato, tabela de canais). Os comentários do agente são repassados à thread. Threads sem atividade por 5 dias são arquivadas, mas o histórico fica.
+- **`qa-rodadas`**: o fim de cada rodada do QA (resposta final e custo), separado dos relatos; o `esteira-operador` não o vê (contrato, tabela de canais). A rodada sob demanda (`/qa_rodar`) não vai a esse canal; fica no caderno e na execução.
+- **`/qa texto [raia] [anexo]`:** cria no `DEV` uma issue `Relato: <primeira linha>` com label `Relato`, na iniciativa `QA contínuo`, delegada ao QA, com os anexos e a raia na primeira linha da descrição; sem raia informada, `Raia: a definir` e o QA investiga. Com `raia: Operação e Infra`, o relato vai ao `OPS` e à sentinela (contrato, seção 9). A delegação espera 180 s para quem relatou completar o texto (contrato).
+- **`/qa_status`:** "QA contínuo: rodadas, runner e relatos abertos" (`bot/esteira_bot/commands.py`); mostra um campo por raia ativa e os relatos abertos (`bot/tests/test_qa.py`). Detalhes de saída: não está claro além disso.
+- **`/qa_rodar raia`**, **`/qa_pausar`** e **`/qa_retomar`:** dispara agora a rodada de uma raia e pausa/retoma as rodadas diárias. São comandos de `maestri-admin`; o `esteira-operador` só usa `/qa`, `/qa_status` e `/help` (`bot/tests/test_commands.py`: "esteira-operador runs only qa and qa_status", mais o `help`).
+
+## Como a pessoa de QA relata um defeito ou requisito
+
+1. Abre `/qa` com o texto (e anexo: captura, arquivo) e, se souber, a raia; ou escreve no `qa`. Pode acrescentar contexto na thread nos minutos seguintes (a execução espera 180 s e vale o texto como estiver na hora de começar).
+2. O agente lê tudo (descrição atual, comentários, anexos, links citados, Jira, código das candidatas) e, se a raia estiver como "a definir", descobre sozinho e a grava na primeira linha. Ele **não pergunta a raia** (qa.md, seção 4, passo 2).
+3. Investiga e prova em staging (defeito) ou estrutura problema/contexto/opções/critérios (requisito, ata, e-mail colado).
+4. Desfechos (qa.md, seção 4, passo 5): cria a(s) issue(s) definitiva(s) no `Backlog` do projeto da raia, na iniciativa dela, e conclui o relato com `Conclusão — KEY` (e o relato vai a `Done`); ou comenta na issue existente e cancela o relato como duplicata; ou explica por que não é defeito e cancela; ou deixa aberto e esperando uma `Nova raia`. A `Conclusão` chega na thread, escrita para quem relatou, em linguagem simples, dizendo o que pode fazer agora.
+5. Dica prática para o relato bom (decorre do formato das issues em qa.md, seção 5): dizer onde (tela, endpoint ou perfil), os passos, o que observou, o que esperava e, se houver, a referência (regra do legado, ticket do Jira). O agente exige reprodução em staging e só considera defeito o que contradiz o contrato, a regra documentada, a segurança ou a experiência básica; "diferença de gosto sem impacto" não vira issue (qa.md, seção 3, passo 2).
+
+## Como a pessoa de QA responde perguntas do QA
+
+- Quando faltar uma decisão que a investigação não resolve, o agente publica **uma** `Pergunta — KEY` com opções numeradas (até 5); o bot as transforma em **botões** e aceita resposta em **texto livre**, na thread ou no It's a Plan. A resposta chega como comentário `**Resposta via Discord (nome):**` e dispara uma nova execução do agente (qa.md, seção 2 e seção 4, passo 4; contrato, seção 9).
+- O agente nunca pergunta o que o relato, os comentários, os anexos ou o código já dizem; a pessoa pode abreviar respondendo só o que o agente não acha sozinho.
+
+## Como a pessoa de QA responde a pergunta de uma issue bloqueada (decisão humana)
+
+- Quando o executor bloqueia com `decisão humana`, a pergunta vai ao post da issue no `#esteira` (e, em raias de produtos com decisores, ao canal `decisoes-<produto>`) (protocolo.md, 3.8). Quem só relata ao QA (`esteira-operador`) responde pelo `#qa`: manda uma mensagem (ou `/qa`) que **cite a KEY da issue**; o bot pergunta embaixo se é a resposta e oferece ** Responder à KEY**, ** Só contexto para a KEY** e ** Não, é um relato novo** (na thread, ** Não, é contexto deste relato**). Só quem escreveu a mensagem, ou um `maestri-admin`, escolhe. O  envia a resposta (e os anexos) à issue em nome de quem clicou, e a issue volta à fila (contrato, seção 9, "Resposta pelo QA"; qa.md, seção 4, passo 5, desfecho "Já coberto por outra issue").
+- **Limites da resposta pelo QA** (contrato): só decisão humana de raia de código (não Terraform nem GitOps), fora de risco `Alto`, e a pergunta ou as opções não podem tratar de acesso, segredo, credencial, token, permissão, IAM, DNS, firewall, ruleset, segurança, privacidade, LGPD, dado pessoal, CPF, jurídico, contrato, custo, pagamento, orçamento ou destruição de dados. Nesses casos a resposta fica com quem opera a esteira; o texto da pessoa vira só um comentário na issue.
+- O comentário de um relato não destrava uma issue bloqueada; só a resposta registrada pelo Maestro destrava (campo `Resposta humana`, que nenhum agente escreve).
+- Sem resposta, a esteira segue a **primeira opção** (a que o executor recomenda) após 4 h úteis, nos casos em que isso é permitido (protocolo.md, 3.8).
+
+## O que a pessoa de QA vê e acompanha
+
+- A **thread do relato** (comentários do agente, perguntas, conclusão); o **caderno do QA** da raia (`Caderno do QA — <nome da raia>`, documento do projeto `DEV`; a seção **"Pedidos do time"** é escrita pelas pessoas: o agente a lê sempre e marca o que atendeu, qa.md, seção 6), útil para pedir que uma área seja revisitada; o resumo de cada rodada em `qa-rodadas` (quem tem acesso).
+- Na Nota Carioca v2, o QA roda 3 vezes ao dia (20:00, 23:00 e 05:00 BRT) e mantém a fila de issues elegíveis (se abaixo de 20, cria issues novas até perto de 25) e explora legado e staging (`qa-nota-carioca-v2.json`). Quem faz QA humano no mesmo staging disputa as contas de teste com os agentes: o agente reserva cada perfil por `esteira-conta`; se estiver ocupada, registra no caderno e segue (protocolo, "Login em staging"). Não está claro como uma pessoa reserva contas; as regras documentadas são para agentes.
+- Staging da Nota Carioca v2: frontend em `https://nota-carioca.staging.iplan.dados.rio` (API em `/v1/`), login pelo Keycloak próprio de staging, só dados sintéticos de demonstração (config/raias.json, `validacao.notas`).
+
+## O que a pessoa de QA não faz (ou não deve esperar)
+
+- Não aprova nem rejeita entregas na esteira: isso é do revisor 6.1, do validador 6.2 e do Maestro. A homologação humana, quando existe, é a de release por produto (`homologacao-<produto>`), com **Publicar**/**Reprovar** para quem tem o cargo do produto (contrato, tabela de canais).
+- Não destrava issue de risco `Alto` nem de assunto de segurança, acesso, dado pessoal, jurídico ou custo: isso fica com quem opera a esteira.
+- Não deve incluir segredo nem dado pessoal real em relatos, anexos ou respostas (regras 8 e 9 do protocolo).
+
+---
+
+## Ver também
+
+- [O bot do Discord](/esteira-iplan/bot-do-discord): comandos de QA
+- [Os agentes, um a um](/esteira-iplan/agentes): o agente QA
