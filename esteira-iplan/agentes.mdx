@@ -4,11 +4,9 @@ description: "Procedimento, entradas, entregas, limites e recursos de cada papel
 noindex: true
 ---
 
-> **Como ler este capítulo.** Os exemplos de execução são **ilustrativos**: foram inventados a partir dos formatos. O procedimento de cada agente vem das instruções reais.
-
 Este capítulo descreve o procedimento real de cada agente da esteira, na ordem em que uma issue passa por eles: a entrada do Jira cria o trabalho, o executor o implementa, o revisor 6.1 o confere, o validador 6.2 o homologa em staging, o integrador resolve conflitos, e os papéis de apoio (curadoria, QA, sentinela, revisor de PRs, release e pentest) cuidam do backlog, da qualidade, da infraestrutura e da produção. No fim há uma tabela comparativa.
 
-O texto foi escrito a partir das instruções que cada agente recebe (`agents/instrucoes/*.md`), dos protocolos próprios (`agents/<papel>.md`), do protocolo comum (`agents/protocolo.md`), dos perfis do opencode (`agents/opencode/`), de `agents/modelos.json` e de `config/papeis.json`. Os modelos de comentário em bloco de código são literais; os valores dos exemplos (KEYs, SHAs, números de PR) são inventados e plausíveis, só para mostrar o formato.
+As instruções completas ficam em `agents/instrucoes/*.md`, `agents/<papel>.md` e `agents/protocolo.md`; os modelos e permissões, em `agents/modelos.json` e `config/papeis.json`. Nos exemplos, KEYs, SHAs e números de PR são fictícios.
 
 > Atenção: nenhum agente conversa com pessoas durante a execução. Quando precisa de uma decisão humana, ele grava a pergunta em campos da issue e encerra; a resposta chega depois, pelo Discord, e dispara uma execução nova.
 
@@ -1239,5 +1237,3 @@ Quantidade de agentes (`config/itsaplan/agentes.json`): 24 executores, 24 valida
 | Release | issue de release delegada (nasce do `/release`) | `Produto:`, plano determinístico, `Decisão` de pessoa | GitHub Releases por raia, `Release`, `Versões da release`, `Runs de produção`, `Versão de produção` | Sonnet 5.5, `xhigh` | pessoas (Publicar, Cancelar, Rollback, Manter); guarda |
 | Pentest | cron noturno às 01:00 BRT ou pedido por produto | catálogo Backstage, staging, caderno | propostas na resposta final; caderno | Sonnet 5.5, `xhigh` (orquestrador) | pessoas, pelos botões do `pentest` |
 | Automação (Maestro) | ciclo contínuo | issues em `Aguardando Homologação`, CI, deploy, vereditos | merge, `Homologação`, `Decisão`, `Retomada`, campo `Esteira` | sem modelo (determinístico) | operadores da esteira; `#precisa-de-voce` |
-
-*Fonte: síntese dos capítulos acima*

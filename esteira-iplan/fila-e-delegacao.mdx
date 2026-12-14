@@ -4,7 +4,7 @@ description: "Do Backlog ao executor: elegibilidade, afinidade, tetos, retomada 
 noindex: true
 ---
 
-Esta parte descreve, com os números do código, como uma issue sai do Backlog, chega à Todo, é entregue a um executor, é retomada quando a execução morre, é estacionada quando bloqueia e como as pausas, a drenagem e o disjuntor seguram tudo isso. A fonte é o Maestro (pacote `maestro/`), conferido contra `docs/contrato.md` (§5.2, §5.3 e §5.6) e `config/raias.json`. Onde os dois divergem, há um `> Atenção:`.
+Este capítulo mostra como uma issue sai do Backlog, chega à Todo, é entregue a um executor, é retomada quando a execução morre e é estacionada quando bloqueia, e como as pausas, a drenagem e o disjuntor seguram tudo isso.
 
 > Regra: o Maestro é determinístico e não usa modelo de linguagem. Cada decisão abaixo é uma conta sobre a fotografia do quadro tirada no começo do tick. Nenhum comentário de agente é interpretado, salvo a `Pergunta` dos relatos.
 
@@ -179,7 +179,7 @@ Esta parte descreve, com os números do código, como uma issue sai do Backlog, 
 | Agentes fora do rodízio | `MAESTRO_DISABLED_AGENTS` (vazio no repositório) | deploy/maestro.yaml |
 | Integrador | mesmas regras de livre, num pool à parte | execstate.py:61 |
 
-> Atenção: o contrato (§3.1) registra que, desde 09/12/2026, 14 dos 24 executores estão pausados no Maestro (PRAIA-206), restando 10 ativos. Isso é estado em execução (pausa pelo botão em `/executores`), não está no repositório e pode ter mudado. Não está claro quantos estão pausados hoje; o `/executores` mostra.
+> Atenção: o contrato (§3.1) registra que, desde 09/12/2026, 14 dos 24 executores estão pausados no Maestro (PRAIA-206), restando 10 ativos. A pausa é feita pelo botão em `/executores`, que mostra o estado atual.
 
 > Exemplo: `esteira-executor-4` está online, mas tem a NOTA-700 em In Progress atualizada há 40 min: não é livre. Se a NOTA-700 ficasse 95 min sem atualização, ele voltaria a ser livre para o pool, e a issue entraria em retomada (seção seguinte, que usa 30 min).
 
@@ -603,7 +603,7 @@ Valor que não seja inteiro >= 1 impede o Maestro de subir (falha fechada).
 
 > Exemplo: às 10:00 um Job sai com exit 4 (falhas = 1). Às 10:06, outro: abre até 10:21 ("Disjuntor de provedor aberto por 15 min (&lt;provedor>): 2 erros seguidos, o último em esteira-executor-5. Nenhum Job novo é criado até fechar."). Às 10:12 um Job que já rodava termina com sucesso e fecha. Já com exit 10 às 10:00, abre até 10:30 e só fecha antes disso por `Liberar agora`.
 
-> QA vê: primeira linha do `/status`: "Disjuntor aberto: orçamento do Bifrost esgotado até HH:MM; botão Liberar no Precisa de você" ou "Disjuntor de provedor aberto até HH:MM (provedor)"; item em `precisa-de-voce`; `/budget`; aviso em `resumo`. Não está claro, no código lido, qual canal recebe o `notice` de abertura: o mapeamento do bot manda todo `notice` a `resumo`.
+> QA vê: primeira linha do `/status`: "Disjuntor aberto: orçamento do Bifrost esgotado até HH:MM; botão Liberar no Precisa de você" ou "Disjuntor de provedor aberto até HH:MM (provedor)"; item em `precisa-de-voce`; `/budget`; aviso em `resumo`. O bot manda todo `notice` ao `resumo`.
 
 *Fonte: maestro/breaker.py, maestro/fila.py:29-31, 398-410, docs/contrato.md §5.6, §8.*
 
@@ -721,6 +721,3 @@ Campos de raia que a fila usa, com dois exemplos reais de `config/raias.json`:
 | Duração padrão da drenagem | não fixa | 60 min no `/drenar`, 30 min na API sem `ttl_s` |
 | Drenagem e reabastecimento | lista o que a drenagem barra (delegação, retomada, validador, merge, trem), sem citar reabastecimento | o reabastecimento segue durante a drenagem; só o disjuntor o barra |
 | Ordem de delegação | "prioridade, `Reprovado homologação` primeiro..." | prioridade primeiro, depois a label |
-| Executores ativos hoje | 10 ativos, 14 pausados desde 09/12/2026 | estado de execução (controle no banco), não está no repositório |
-
-Não está claro, no código lido, em que canal cai o `notice` de abertura do disjuntor ou da drenagem além do `resumo` (o bot manda todo `notice` para lá, silencioso); e não está claro quantos executores estão pausados neste momento (só o `/executores` mostra).

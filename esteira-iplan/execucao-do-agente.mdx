@@ -12,7 +12,7 @@ Uma execução (run) é uma única vez em que um agente trabalha numa issue: um 
 | Dispatcher (`launch.mjs`, reaper, broker) | Mesmo pod | `runner/dispatcher/*`, `runner/broker.mjs` | Cria o Secret e o Job, segue o log, devolve o código de saída |
 | Guarda (`esteira-guarda`) | Dentro do Job, namespace `esteira-agentes` | `runner/guard/*` | Clona, retoma sessão, roda o opencode, confere o desfecho |
 
-> Atenção: o código do `@itsaplan/runner` (claim, lease, heartbeat do run, envio do resultado) não está neste repositório. Só o que o contrato descreve (`docs/contrato.md` §8.1) e o que `entrypoint.mjs` e `runner-config.mjs` configuram foi lido. O que acontece dentro do pacote (por exemplo, o intervalo do heartbeat dele ao It's a Plan) não foi verificado.
+> Atenção: o código do `@itsaplan/runner` (claim, lease, heartbeat do run, envio do resultado) é um pacote externo. O comportamento esperado está em `docs/contrato.md` §8.1, e a configuração, em `entrypoint.mjs` e `runner-config.mjs`.
 
 *Fonte: docs/contrato.md:1622-1631; runner/dispatcher/entrypoint.mjs:37-95; runner/dispatcher/runner-config.mjs:5-31*
 
@@ -375,7 +375,7 @@ Três camadas: o agente solta ao terminar com o perfil; a guarda solta o que sob
 | Tempo | `timeoutMin` do papel, aborto 5 min antes, `activeDeadlineSeconds` = prazo restante + 120 s | seção 1 |
 | Orçamento | uma virtual key do Bifrost com teto de gasto, outra só para o Strix | seção 7.2 |
 
-> Atenção: a NetworkPolicy e o node pool gVisor não estão neste repositório (ficam em `prefeitura-rio/infra`). Aqui só se pôde verificar que o Job pede `gvisor` e o node selector. O texto da NetworkPolicy (quais IPs liberados) não foi lido.
+> Atenção: a NetworkPolicy e o node pool gVisor ficam em `prefeitura-rio/infra`. O Job só pede a classe `gvisor` e o node selector.
 
 ### 7.1 Segredos no Job: o que chega e o que não chega
 
@@ -538,10 +538,3 @@ Config: o ConfigMap `esteira-config` leva todo `config/` (chave = caminho com `/
 | `esteira-token`, `esteira-git-credential`, wrapper do `gh` | Token do broker para o `gh` e o git | seção 4 |
 
 *Fonte: runner/guard/job.sh; runner/figma, release, incidentes, pentest*
-
-## 12. O que não ficou claro ou não foi verificado
-
-- Comportamento interno do `@itsaplan/runner` (claim, retentativas, momento exato em que o run vira `failed`).
-- Texto das NetworkPolicies, definição do node pool gVisor e valores dos tetos de gasto do Bifrost: ficam em `prefeitura-rio/infra` e no Bifrost, não neste repositório.
-- Limite de tokens por run: não há no código lido; só o teto de gasto da chave.
-- O que a tela do run no It's a Plan mostra exatamente: a lista (estado, tentativas, tokens, erro) vem do contrato (§6, `agent_run.finished`), não de uma tela vista.

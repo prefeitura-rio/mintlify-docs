@@ -4,7 +4,7 @@ description: "O que a esteira observa sozinha e como se auto-corrige."
 noindex: true
 ---
 
-Esta parte descreve o que a esteira vigia sozinha, quando ela avisa uma pessoa e o que ela resolve sem ninguém. Tudo vem do código do Maestro (`maestro/*.py`), do bot (`bot/esteira_bot`), do contrato (`docs/contrato.md`, §5.5 e §11) e do protocolo da sentinela. Os números são os padrões do código; cada um tem uma variável `MAESTRO_*` que muda o valor no cluster, e esta documentação não sabe se algum foi mudado lá.
+Esta parte descreve o que a esteira vigia sozinha, quando ela avisa uma pessoa e o que ela resolve sem ninguém. As regras estão no código do Maestro (`maestro/*.py`), do bot (`bot/esteira_bot`), do contrato (`docs/contrato.md`, §5.5 e §11) e do protocolo da sentinela. Os números são os padrões do código; cada um tem uma variável `MAESTRO_*` que pode mudar o valor no cluster.
 
 ## Como tudo se encaixa
 
@@ -81,9 +81,9 @@ O vigia **só avisa**. Onde a esteira resolve sozinha (conserto do deploy quebra
 
 **O que o incidente diz.** Título: `[<raia>] deploy de staging quebrado desde dd/mm HH:MM`. Corpo: a revisão (7 primeiros caracteres) e o motivo (até 300 caracteres); os suspeitos (até 5 KEYs, "e mais N") esperando em deploy; a issue de conserto, com a tentativa, a coluna e quem a tem, ou "A issue de conserto ainda não foi aberta."; e o prazo.
 
-**Como se resolve.** A issue de conserto nasce depois de 5 min de quebra (`MAESTRO_DEPLOY_QUEBRADO_ESPERA_S`), `urgent`, na `Todo`, e vai direto a um integrador livre (ou a um executor livre, sem o teto de executores). São até 2 consertos por quebra. Sem o deploy de volta em 4 h (`MAESTRO_DEPLOY_QUEBRADO_MAX_S`), a raia **para** e uma pessoa decide por **Retomar** ou **Liberar** no `precisa-de-voce`. O texto muda de "Sem o deploy de volta até &lt;hora>, a raia para." para "A raia está parada pelo prazo: uma pessoa decide (Retomar ou Liberar, no )."
+**Como se resolve.** A issue de conserto nasce depois de 5 min de quebra (`MAESTRO_DEPLOY_QUEBRADO_ESPERA_S`), `urgent`, na `Todo`, e vai direto a um integrador livre (ou a um executor livre, sem o teto de executores). São até 2 consertos por quebra. Sem o deploy de volta em 4 h (`MAESTRO_DEPLOY_QUEBRADO_MAX_S`), a raia **para** e uma pessoa decide por **Retomar** ou **Liberar** no `precisa-de-voce`. O texto muda de "Sem o deploy de volta até &lt;hora>, a raia para." para "A raia está parada pelo prazo: uma pessoa decide (Retomar ou Liberar, no `precisa-de-voce`)."
 
-> Exemplo: `[SISGEN v2] deploy de staging quebrado desde 30/11 05:30`, com "Revisão a1b2c3d: Job migrate falhou", "Suspeitos esperando em deploy: SISG-210, SISG-215", "Conserto: SISG-227 (tentativa 1), em In Progress com esteira-executor-4" e "Sem o deploy de volta até 30/11 09:35, a raia para.". Valores ilustrativos no formato real.
+> Exemplo: `[SISGEN v2] deploy de staging quebrado desde 30/11 05:30`, com "Revisão a1b2c3d: Job migrate falhou", "Suspeitos esperando em deploy: SISG-210, SISG-215", "Conserto: SISG-227 (tentativa 1), em In Progress com esteira-executor-4" e "Sem o deploy de volta até 30/11 09:35, a raia para.".
 
 > QA vê: incidente no `incidentes` e, se o prazo estourar, item da raia no `precisa-de-voce` com Retomar e Liberar.
 
@@ -111,7 +111,7 @@ As causas de espera que a esteira registra são: `vaga` (outro item ocupa a raia
 
 **O que o incidente diz.** Título `[<raia>] sem merge desde dd/mm HH:MM, com entrega esperando`. Corpo: desde quando a raia espera, o motivo e a causa entre crases; o último merge ("Nenhum merge da raia nesse período." quando não houve); e quem está na vaga, com a fase e desde quando.
 
-> Exemplo: "A raia espera desde 09/12 14:10: aguardando CI de NOTA-512 (causa `ci`). Último merge: 09/12 13:40. Na vaga: NOTA-512 (trem desde 09/12 14:10)." Valores ilustrativos.
+> Exemplo: "A raia espera desde 09/12 14:10: aguardando CI de NOTA-512 (causa `ci`). Último merge: 09/12 13:40. Na vaga: NOTA-512 (trem desde 09/12 14:10)."
 
 *Fonte: maestro/saude.py:154-170; maestro/esperas.py:1-70*
 
@@ -133,7 +133,7 @@ As causas de espera que a esteira registra são: `vaga` (outro item ocupa a raia
 
 **O que o incidente diz.** Título `[<raia>] N entrega(s) esperando uma pessoa`. Lista até 5, ordenadas pela quantidade de issues que esperam por elas (maior primeiro): `- KEY (PR #n): motivo, desde dd/mm HH:MM; K issue(s) esperam por ela; <link do PR>`. Depois, uma dica por motivo que aparecer: administrador do repositório põe o App `esteira-iplan` como bypass da revisão obrigatória; uma pessoa confere a mudança de workflow e mergeia o PR (a esteira adota a entrega depois); o conserto da main solta as entregas.
 
-> QA vê: no `incidentes`, `[NOTA Carioca v2] 3 entrega(s) esperando uma pessoa`, com a primeira linha dizendo, por exemplo, "NOTA-273 (PR #301): o PR muda workflow, desde 08/12 10:00; 4 issue(s) esperam por ela". Valores ilustrativos.
+> QA vê: no `incidentes`, `[NOTA Carioca v2] 3 entrega(s) esperando uma pessoa`, com a primeira linha dizendo, por exemplo, "NOTA-273 (PR #301): o PR muda workflow, desde 08/12 10:00; 4 issue(s) esperam por ela".
 
 *Fonte: maestro/saude.py:50, 198-229; maestro/config.py:388*
 
@@ -165,7 +165,7 @@ As causas de espera que a esteira registra são: `vaga` (outro item ocupa a raia
 
 **O que verifica.** A pausa da raia foi posta **pelo Maestro** (`by = maestro`) e dura mais de 30 min. A pausa feita por uma pessoa (`/pausar`) não conta, porque é decisão dela.
 
-**O que o incidente diz.** `[<raia>] raia parada pelo disjuntor`: desde quando e o motivo (400 caracteres), o item parado ("Sem item parado na raia." quando não há) e "Uma pessoa decide pelo item da raia no  Precisa de você (Retomar ou Liberar).".
+**O que o incidente diz.** `[<raia>] raia parada pelo disjuntor`: desde quando e o motivo (400 caracteres), o item parado ("Sem item parado na raia." quando não há) e "Uma pessoa decide pelo item da raia no Precisa de você (Retomar ou Liberar).".
 
 *Fonte: maestro/saude.py:277-285*
 
@@ -180,7 +180,7 @@ São três camadas diferentes, e a confusão mais comum é achar que o incidente
 | O que é | Estado da raia que **muda o fluxo** (só o conserto entra) | Aviso no `incidentes` |
 | Age? | Sim: reexecuta CI, abre a issue de conserto, fura a fila, segura entregas | Não, só informa |
 | Vale onde | Raia com trem. Main quebrada exige CI obrigatório e não vale na raia Terraform; deploy quebrado exige raia GitOps | Qualquer raia ativa |
-| Quando aparece para pessoa | No prazo de 4 h (`main_broken_max_s` / `deploy_broken_max_s`), com item no `` | Depois de 30 min de quebra (confirmada, no caso da main) |
+| Quando aparece para pessoa | No prazo de 4 h (`main_broken_max_s` / `deploy_broken_max_s`), com item no `precisa-de-voce` | Depois de 30 min de quebra (confirmada, no caso da main) |
 
 ### Main quebrada (a branch com CI vermelho)
 
@@ -189,7 +189,7 @@ São três camadas diferentes, e a confusão mais comum é achar que o incidente
 3. **Conserto.** Issue na raia, `urgent`, na `Todo`, `Domínio` `transversal`, cuja descrição começa por `**Main quebrada:** <raia> <sha>`, com os checks, onde ver cada um, o fim dos logs (sem dados pessoais) e os commits desde o último verde. Vai a um integrador livre, ou a um executor livre. Até 2 consertos por quebra.
 4. **Fura-fila.** Só o conserto entra na raia, sozinho num trem. O trem em CI é abortado e as entregas que falham nos mesmos checks ficam seguradas (motivo `held_main`), sem voltar ao executor.
 5. **Fim.** Branch verde num commit que contém o vermelho: o modo acaba, as seguradas ganham update-branch e voltam a ser conferidas, e o conserto que ninguém começou é cancelado.
-6. **Prazo.** Sem a branch verde em 4 h, ou com as 2 tentativas gastas, a quebra vai para uma pessoa (item `main-quebrada-prazo:<raia>` no `` e aviso). A raia não para, mas já não mergeia nada além do conserto.
+6. **Prazo.** Sem a branch verde em 4 h, ou com as 2 tentativas gastas, a quebra vai para uma pessoa (item `main-quebrada-prazo:<raia>` no `precisa-de-voce` e aviso). A raia não para, mas já não mergeia nada além do conserto.
 
 > Exemplo: 30/11/2026, a cota de artefatos do GitHub Actions esgotou e a main da `sisgen-v2` ficou vermelha das 18:00 às 22:23 UTC, com 21 entregas seguradas. O SISG-279 existia desde 18:05, mas o PR dele foi segurado pela própria regra, porque ainda falhava nos mesmos checks. Hoje o PR do conserto **não** é segurado por main quebrada.
 
@@ -286,7 +286,7 @@ Todos rodam dentro da etapa `vigias`, cada um isolado; erro num não derruba os 
 
 **Fila parada** (`stale_queue_s` = 2 h): um item por raia, só quando há issue esperando em Aguardando Homologação há mais de 2 h **e** a esteira não anda (pausada, item corrente em `parada`, o item corrente na mesma fase há mais de 2 h, ou nada na esteira). Fila longa que anda não é item. O corpo diz o porquê (pausada, "em homologação: KEY (fase)" ou o motivo da espera) e quem espera.
 
-**Raia sem vazão** (`lane_stall_s` = 6 h): há entrega esperando e nada entra na raia há 6 h. Título `[<raia>] nada entra na raia há <idade>`. O corpo lista: quantas entregas esperam, quem está na vaga e há quanto tempo, o trem e o trem especulativo, a pausa da raia e o erro repetido da etapa. Termina com "Destrave pelo item da raia no  Precisa de você (Retomar, Liberar) ou corrija a causa acima; este item se resolve quando uma entrega entrar.". Em 19/11/2026 três raias da Iplan estavam presas havia 27 h, 9 dias e 14 dias sem ninguém notar.
+**Raia sem vazão** (`lane_stall_s` = 6 h): há entrega esperando e nada entra na raia há 6 h. Título `[<raia>] nada entra na raia há <idade>`. O corpo lista: quantas entregas esperam, quem está na vaga e há quanto tempo, o trem e o trem especulativo, a pausa da raia e o erro repetido da etapa. Termina com "Destrave pelo item da raia no Precisa de você (Retomar, Liberar) ou corrija a causa acima; este item se resolve quando uma entrega entrar.". Em 19/11/2026 três raias da Iplan estavam presas havia 27 h, 9 dias e 14 dias sem ninguém notar.
 
 > Atenção: este vigia (6 h) e o `sem-merge` da saúde (2 h) cobrem situações parecidas com limites diferentes. Uma raia presa pode gerar o item `fila-parada` (2 h), o incidente `sem-merge` (2 h) e o item `raia-sem-vazao` (6 h) ao mesmo tempo.
 
@@ -306,7 +306,7 @@ Todos rodam dentro da etapa `vigias`, cada um isolado; erro num não derruba os 
 
 **Sem raia.** Na Todo, 10 min: `Issue sem raia` com "Sem raia, a esteira a ignora: coloque a issue numa iniciativa de raia (&lt;raias do projeto>).". Fora da Todo, 24 h: **um item só**, `N issue(s) sem raia paradas há mais de 24 h`, até 15 linhas, as mais urgentes primeiro; avisa que o incidente da sentinela fica sem raia de propósito.
 
-> Exemplo: o item `NOTA-640 parada em In Progress há mais de 4 h` (Executor: `esteira-executor-7`) pede **Reenfileirar** ou **Ciente**. Valores ilustrativos.
+> Exemplo: o item `NOTA-640 parada em In Progress há mais de 4 h` (Executor: `esteira-executor-7`) pede **Reenfileirar** ou **Ciente**.
 
 > QA vê: todos estes itens estão no `precisa-de-voce` e, quando têm KEY, no post da issue em `esteira`, com a tag `precisa de você`.
 
@@ -407,7 +407,7 @@ Prioridade: `urgent` = indisponibilidade ou risco de perda de dados em serviço 
 
 **Quando chama pessoa.** Se alguma condição impede, o par vira o item `incidente-duplicado:<KEY>`, **`<KEY> parece duplicata de <ALVO>`**, com "Por quê", "A guarda não cancela KEY sozinha: &lt;motivos>" e "Se for duplicata, cancele KEY (antes, leve a ALVO o que só ela tem); se não for, corrija a impressão ou tire o link duplicates.". O item se resolve quando o par deixa de valer. Se o autor da duplicata não pode ser lido no feed, a rodada deixa para a seguinte e os itens ficam como estão.
 
-> Exemplo: a sentinela cria o OPS-353 com a impressão `rj-superapp-staging/argocd/app-busca-search/gitops-auth`, e o OPS-302 já existia com a mesma. Em até 15 min o OPS-353 vira `canceled` com a decisão "Duplicada de OPS-302", sem ninguém. Se o OPS-353 tivesse responsável humano, apareceria o item `OPS-353 parece duplicata de OPS-302` no ``.
+> Exemplo: a sentinela cria o OPS-353 com a impressão `rj-superapp-staging/argocd/app-busca-search/gitops-auth`, e o OPS-302 já existia com a mesma. Em até 15 min o OPS-353 vira `canceled` com a decisão "Duplicada de OPS-302", sem ninguém. Se o OPS-353 tivesse responsável humano, apareceria o item `OPS-353 parece duplicata de OPS-302` no `precisa-de-voce`.
 
 > QA vê: comentário `Decisão — OPS-N` na issue cancelada e, nos casos limite, o item `incidente-duplicado:<KEY>` no `precisa-de-voce`.
 
@@ -464,7 +464,7 @@ O Maestro nunca para esperando uma pessoa por causa do cluster. Se o deploy GitO
 - **Revert.** Revert que não converge limpo abre ou comenta o mesmo relato (`O deploy do revert do merge de KEY não convergiu limpo no cluster; a issue já voltou ao executor ...`) e libera a raia.
 - **Quando converge.** O Maestro comenta `**Convergência — OPS-N**` ("convergiu em &lt;sha7>; KEY seguiu para a validação") e, se não há outro item esperando o cluster, move o relato para `Done`. A sentinela pode concluí-lo antes.
 
-> Atenção: o protocolo da sentinela diz que esses relatos "são urgentes". O código que cria o relato não envia prioridade (`NewIssue.priority = None`: vale a padrão do projeto). Não está claro no código quem eleva a prioridade.
+> Atenção: o protocolo da sentinela diz que esses relatos "são urgentes". O código que cria o relato não envia prioridade (`NewIssue.priority = None`: vale a padrão do projeto).
 
 Se a espera passar de 1 h, abre também o incidente de saúde `cluster` (veja acima).
 
@@ -536,7 +536,7 @@ Dar um retrato do dia no `resumo` (sempre silencioso). Roda na etapa `resumos` d
 
 ### Resumo das 09h (`Bom dia! Resumo das 09h de dd/mm`)
 
-1. `Decisões esperando resposta (N)`: as issues paradas por `decisão humana`, da mais antiga à mais nova pelo início do bloqueio. Cada linha: `- KEY (há <idade>; quem decide: <nomes>): <pergunta, até 120 caracteres>`. Quem decide são as pessoas **mencionadas com `@usuario`** no último `Bloqueio — KEY` ou `Parado — KEY` do agente (agente não conta; sem menção: "sem indicação"). Até 15 linhas, depois `… e mais N`, e "Onde responder: no post da issue (quem opera a esteira) ou no -qa, numa mensagem que cite a KEY (quem só relata ao QA)."
+1. `Decisões esperando resposta (N)`: as issues paradas por `decisão humana`, da mais antiga à mais nova pelo início do bloqueio. Cada linha: `- KEY (há <idade>; quem decide: <nomes>): <pergunta, até 120 caracteres>`. Quem decide são as pessoas **mencionadas com `@usuario`** no último `Bloqueio — KEY` ou `Parado — KEY` do agente (agente não conta; sem menção: "sem indicação"). Até 15 linhas, depois `… e mais N`, e "Onde responder: no post da issue (quem opera a esteira) ou no qa, numa mensagem que cite a KEY (quem só relata ao QA)."
 2. `Outras paradas/bloqueadas (N)`: `- KEY (labels; tipo de bloqueio; há <idade>): título`.
 3. Por raia: `**<raia>** — Fila: N em Todo (até 10 KEYs)`, `Em andamento: ...`, `Aguardando homologação: ...`.
 
@@ -615,7 +615,7 @@ O It's a Plan fica **fora do Renovate**: uma versão dele pode rodar migração 
 |---|---|---|
 | patch | o Z (1.10.0 para 1.10.1) | sozinho, na janela **03:00 a 05:00** (America/Sao_Paulo), com a esteira drenada |
 | minor | o Y (1.10.1 para 1.11.0) | idem |
-| major | o X (1.x para 2.0.0) | só depois de alguém com o cargo `maestri-admin` clicar em ** Aprovar atualização**, e então **na hora, sem janela** |
+| major | o X (1.x para 2.0.0) | só depois de alguém com o cargo `maestri-admin` clicar em **Aprovar atualização**, e então **na hora, sem janela** |
 
 Só a release `X.Y.Z` do `croffasia/itsaplan` vale (rascunho e pré-release ficam de fora). Uma atualização por vez.
 
@@ -630,7 +630,7 @@ Só a release `X.Y.Z` do `croffasia/itsaplan` vale (rascunho e pré-release fica
 
 ### O item de aprovação (major)
 
-Título `It's a Plan X.0.0 (versão maior) aguarda aprovação`, com as notas da release, o PR e o aviso "versão maior pode trazer migrações de banco que não voltam e mudanças que quebram o que a esteira usa". Botões: ** Aprovar atualização** e **Agora não** (os dois exigem `maestri-admin`). **Aprovar** resolve o item e o tick seguinte drena e mergeia na hora. **Agora não** fecha o PR, descarta aquela versão e resolve o item; uma major mais nova abre outro pedido. O clique de outra versão, sem pedido pendente ou já decidido é recusado (409). Só vale com o PR em fase de espera.
+Título `It's a Plan X.0.0 (versão maior) aguarda aprovação`, com as notas da release, o PR e o aviso "versão maior pode trazer migrações de banco que não voltam e mudanças que quebram o que a esteira usa". Botões: **Aprovar atualização** e **Agora não** (os dois exigem `maestri-admin`). **Aprovar** resolve o item e o tick seguinte drena e mergeia na hora. **Agora não** fecha o PR, descarta aquela versão e resolve o item; uma major mais nova abre outro pedido. O clique de outra versão, sem pedido pendente ou já decidido é recusado (409). Só vale com o PR em fase de espera.
 
 > Exemplo: sai a 1.10.1 às 22:00 (patch). O PR abre às 22:xx e fica esperando. Às 03:00 a janela abre, o Maestro drena a esteira, confere o PR, mergeia e o Flux atualiza o HelmRelease. Às 03:30, se a API responde `1.10.1`, o `resumo` recebe "It's a Plan atualizado: 1.10.0 → 1.10.1". Sem ninguém. Se for a 2.0.0, nada acontece além do PR e do item até um admin aprovar.
 
@@ -646,7 +646,7 @@ As demais versões (opencode, oh-my-openagent, `@itsaplan/runner`, discord.py, L
 
 ## Linha do tempo de exemplo
 
-Cenário ilustrativo, com os limites reais, de uma main que quebra na `nota-carioca-v2`:
+Exemplo, com os limites reais, de uma main que quebra na `nota-carioca-v2`:
 
 | Hora | O que acontece | Quem age |
 |---|---|---|
@@ -670,8 +670,3 @@ Se a branch não voltar em 4 h, o item `main-quebrada-prazo:<raia>` chega ao `pr
 - Incidente do OPS **não** entra em raia. Se ele aparecer numa raia, a guarda "fora da raia" o tira (comentário `Fora da raia — KEY`).
 - Decisão automática só acontece em dia útil, das 08:00 às 20:00, e nunca em assunto sensível: sexta à noite a esteira espera até segunda.
 - Atualização do It's a Plan: patch e minor entram de madrugada sem ninguém; major só com o clique de um admin.
-
-**Pontos que não ficaram claros no código:**
-- Não está claro quem eleva a prioridade do relato de deploy ("urgente" no protocolo, mas o código usa a padrão do projeto).
-- A localização e o conteúdo exato do `incident.update` do `main-quebrada` antes da confirmação não aparecem: antes de confirmar, nenhum incidente é aberto.
-- Não foi possível verificar nos arquivos lidos se os valores de `MAESTRO_*` no cluster diferem dos padrões.

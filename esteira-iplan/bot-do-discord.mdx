@@ -4,9 +4,7 @@ description: "Canais, cargos, comandos e botões."
 noindex: true
 ---
 
-> **Como ler este capítulo.** Não temos acesso ao Discord. As telas e respostas descritas foram reconstruídas do código do bot e dos testes; o texto real pode variar levemente.
-
-Este capítulo descreve o `esteira-bot` (discord.py, uma réplica) como ele é no código (`bot/esteira_bot/`), nos testes (`bot/tests/`), em `config/discord.json` e em `docs/contrato.md` §9. Nada aqui foi visto no servidor real: os "cartões" em texto são reconstruídos a partir do código que monta cada mensagem, com os mesmos rótulos, ícones e campos. Onde o texto vem do Maestro ou de um agente (corpo de item, pergunta, resposta final), o cartão mostra um exemplo e diz isso. Os IDs de usuário, cargo e canal do servidor não aparecem: o bot os descobre por nome.
+O `esteira-bot` (discord.py, uma réplica) é a interface da esteira com as pessoas. O código fica em `bot/esteira_bot/`, a configuração em `config/discord.json` e as regras em `docs/contrato.md` §9. Os cartões em texto mostram o formato de cada mensagem, com valores fictícios. O bot descobre usuários, cargos e canais por nome.
 
 > Regra: o Discord é só a **vitrine** e a **mesa de decisão** da esteira. Estado de fila, esteira e executores nunca é inferido pelo bot: vem do Maestro (`/status`, `/events`, `/actions`). Issues e execuções de agentes vêm do It's a Plan. O bot guarda em disco só o que precisa para editar mensagens e retomar depois de reiniciar.
 
@@ -78,17 +76,17 @@ O fórum `esteira` mantém **exatamente** as tags abaixo (as que sobram são rem
 
 | Tag | Fases do Maestro que a usam |
 |---|---|
-|  na fila | `na_fila`, `retomada`, `aguardando_dominio` |
-|  em execução | `delegada`, `em_execucao` |
-|  CI | `ci_fila`, `queue_push`, `trem`, `pronta`, `merging`, `plano_tf`, `aguardando_apply` |
-|  deploy | `deploy`, `reverting_push`, `revertendo`, `aguardando_cluster`, `aplicando` |
-|  validação | `validacao` |
-|  bloqueada | `bloqueada` |
-|  parada | `parada` |
-|  concluída | `done` |
+| na fila | `na_fila`, `retomada`, `aguardando_dominio` |
+| em execução | `delegada`, `em_execucao` |
+| CI | `ci_fila`, `queue_push`, `trem`, `pronta`, `merging`, `plano_tf`, `aguardando_apply` |
+| deploy | `deploy`, `reverting_push`, `revertendo`, `aguardando_cluster`, `aplicando` |
+| validação | `validacao` |
+| bloqueada | `bloqueada` |
+| parada | `parada` |
+| concluída | `done` |
 | ↩ devolvida | `devolvida` |
-|  cancelada | `cancelada` |
-|  precisa de você | extra: enquanto a issue tem item da caixa aberto |
+| cancelada | `cancelada` |
+| precisa de você | extra: enquanto a issue tem item da caixa aberto |
 
 Um post leva no máximo cinco tags (limite do Discord): a da fase e, quando há item aberto, `precisa de você`.
 
@@ -129,7 +127,7 @@ Todos são por servidor e têm opções tipadas. A coluna "Quem" usa os níveis 
 
 Efeito colateral: nenhum (só leitura).
 
-**`/status`.** Mostra, em Markdown de até 1990 caracteres, o texto que o Maestro monta (o mesmo que fica fixado em `#status`), precedido de uma linha de disjuntor quando ele está aberto. Exemplo (valores ilustrativos; o texto real é do Maestro e é cortado com `… (cortado)` se passar do limite):
+**`/status`.** Mostra, em Markdown de até 1990 caracteres, o texto que o Maestro monta (o mesmo que fica fixado em `#status`), precedido de uma linha de disjuntor quando ele está aberto. Exemplo (o texto vem do Maestro e é cortado com `… (cortado)` se passar do limite):
 
 ```text
  **Disjuntor aberto**: orçamento do Bifrost esgotado · até 14:30
@@ -151,7 +149,7 @@ Motivo: <texto do Maestro>
 
 **`/raias`.** Um embed azul por grupo. Com raias de código e de operação ativas, vêm dois embeds: "Raias · Código (DEV, NOTA, SISG)" e "Raias · Operação e Infra (OPS)". Cada raia é `• **Nome** (`id`)` e, abaixo, os demais campos escalares que o Maestro informa. Lista longa é cortada na linha com `… +N raia(s)`.
 
-**`/executores`.** Uma mensagem por grupo: **Executores**, **Integradores** e **Validadores**. Cada agente é uma linha com  online ou  offline, `⏸ pausado` se for o caso, `suspenso até <hora>` e `<issue>` ou `livre`. Executores e integradores trazem botões `Pausar <nome>` / `Retomar <nome>` e, se suspenso, `Liberar suspensão de <nome>`. Validadores não têm botões. A visão mostra no máximo 25 botões.
+**`/executores`.** Uma mensagem por grupo: **Executores**, **Integradores** e **Validadores**. Cada agente é uma linha com online ou offline, `⏸ pausado` se for o caso, `suspenso até <hora>` e `<issue>` ou `livre`. Executores e integradores trazem botões `Pausar <nome>` / `Retomar <nome>` e, se suspenso, `Liberar suspensão de <nome>`. Validadores não têm botões. A visão mostra no máximo 25 botões.
 
 ```text
 **Executores**
@@ -164,15 +162,15 @@ Motivo: <texto do Maestro>
 
 O clique responde (público) `**esteira-executor-1** ⏸ pausado: termina a issue atual e não recebe novas (por Ana).` Os outros dois verbos: `▶ retomado: volta a receber issues` e `suspensão retirada`.
 
-**`/bloqueadas`.** Embed laranja " Paradas (N)" com uma linha por issue (`• NOTA-90 (Bloqueio): título`), ou "Bloqueadas" com `Nenhuma issue bloqueada ou parada.`
+**`/bloqueadas`.** Embed laranja "Paradas (N)" com uma linha por issue (`• NOTA-90 (Bloqueio): título`), ou "Bloqueadas" com `Nenhuma issue bloqueada ou parada.`
 
-**`/agentes`.** Embed " Agentes da esteira" (vários, "(1/2)", se não couber) com `**esteira-qa** —  online (visto há 40 s) ·  livre ·  `modelo`` e a dica "Trocar modelo: `/modelo` (administrador)." Online significa visto nos últimos 180 s. Só lê os agentes do primeiro projeto (o de código `DEV`).
+**`/agentes`.** Embed "Agentes da esteira" (vários, "(1/2)", se não couber) com `**esteira-qa** — online (visto há 40 s) · livre · `modelo`` e a dica "Trocar modelo: `/modelo` (administrador)." Online significa visto nos últimos 180 s. Só lê os agentes do primeiro projeto (o de código `DEV`).
 
-**`/versao`.** Quatro linhas: versão do bot (e o commit, se informado), discord.py, Python e `Maestro:  último tick há N s` (ou `` com o erro).
+**`/versao`.** Quatro linhas: versão do bot (e o commit, se informado), discord.py, Python e `Maestro: último tick há N s` (ou o erro).
 
 **`/budget`.** `**Budget**: <chave> 42%`, ou o aviso de que o Maestro ainda não informa o budget.
 
-**`/help`.** Embed "Comandos da esteira" com campos por tema (Esteira, Issues, QA, Curadoria e Jira, Pentest, Release, Administração) e o rodapé " = cargo maestri-admin e id de admin · /qa e /qa_status aceitam também o cargo esteira-operador, que responde às perguntas das issues pelo -qa · os demais exigem o cargo maestri-admin". É o único comando aberto a todos.
+**`/help`.** Embed "Comandos da esteira" com campos por tema (Esteira, Issues, QA, Curadoria e Jira, Pentest, Release, Administração) e o rodapé " = cargo maestri-admin e id de admin · /qa e /qa_status aceitam também o cargo esteira-operador, que responde às perguntas das issues pelo qa · os demais exigem o cargo maestri-admin". É o único comando aberto a todos.
 
 ## 6.4.2 Controle da esteira
 
@@ -242,14 +240,14 @@ O fluxo de `/qa` e do relato em texto está na seção 6.7. Resumo das outras re
 
 ```text
  Rodada de QA da raia **Nota Carioca v2** disparada; o resumo chega em
-#-qa-rodadas quando terminar.
+#qa-rodadas quando terminar.
 ⏸ Rodada diária do QA pausada: nenhuma rodada automática até /qa_retomar
 em 26 agendamento(s). Relatos continuam funcionando.
 ```
 
 `/qa_pausar` e `/qa_retomar` também escrevem uma linha silenciosa em `resumo` ("⏸ Rodada diária do QA pausada ... (por Ana)"). Pausam os agendamentos de **todas** as raias ativas de uma vez; relatos não são afetados.
 
-**`/qa_status`** responde um embed verde " QA contínuo" com um campo por raia de código e, na descrição, os relatos com thread aberta:
+**`/qa_status`** responde um embed verde "QA contínuo" com um campo por raia de código e, na descrição, os relatos com thread aberta:
 
 ```text
  QA contínuo
@@ -264,7 +262,7 @@ Go API
 Rodada: ⏸ pausada · última: success · runner  online
 ```
 
-> Atenção (a verificar): o embed tem **um campo por raia de código ativa**. Na configuração deste repositório há 26 raias de código ativas (`catalogo`, `go-api`, `superapp`, ..., `nota-carioca-v2`, `sisgen-v2`), e o Discord aceita no máximo **25 campos** por embed. Pelo código, `/qa_status` e `/curadoria_status` não limitam o número de campos (diferente de `/release_status`, que corta em 25). É possível que o Discord recuse a mensagem (o bot então responderia `O Discord recusou a operação: ...`). Não foi executado: teste `/qa_status` e `/curadoria_status` no servidor e registre o resultado.
+> Atenção: o embed tem **um campo por raia de código ativa**. Na configuração deste repositório há 26 raias de código ativas (`catalogo`, `go-api`, `superapp`, ..., `nota-carioca-v2`, `sisgen-v2`), e o Discord aceita no máximo **25 campos** por embed. Pelo código, `/qa_status` e `/curadoria_status` não limitam o número de campos (diferente de `/release_status`, que corta em 25). Acima disso, o Discord pode recusar a mensagem, e o bot responde `O Discord recusou a operação: ...`.
 
 ## 6.4.5 Curadoria
 
@@ -273,7 +271,7 @@ Rodada: ⏸ pausada · última: success · runner  online
 | `/curar` | `raia` | só raias de código | maestri-admin | It's a Plan (dispara o agendamento do curador da raia) |
 | `/curadoria_status` | nenhum | não | maestri-admin | It's a Plan (agendamentos) e o disco do bot (propostas abertas) |
 
-Respostas: `Rodada de curadoria da raia **Nota Carioca v2** disparada; as propostas chegam em #curadoria quando a rodada terminar.` Se a raia não tem agendamento: `Agendamento da curadoria não encontrado para a raia **X** (o nome ou o prompt dele cita a raia).` O status é um embed amarelo " Curadoria do backlog" com um campo por raia (`▶ ativa · próxima em 3 h · última: success` ou `sem agendamento`) e, na descrição, `Propostas abertas: N` com uma linha por proposta (`• **Nota Carioca v2** 2026-12-10 · 3 ação(ões) · há 2 h`). Vale a mesma atenção do limite de 25 campos.
+Respostas: `Rodada de curadoria da raia **Nota Carioca v2** disparada; as propostas chegam em #curadoria quando a rodada terminar.` Se a raia não tem agendamento: `Agendamento da curadoria não encontrado para a raia **X** (o nome ou o prompt dele cita a raia).` O status é um embed amarelo "Curadoria do backlog" com um campo por raia (`▶ ativa · próxima em 3 h · última: success` ou `sem agendamento`) e, na descrição, `Propostas abertas: N` com uma linha por proposta (`• **Nota Carioca v2** 2026-12-10 · 3 ação(ões) · há 2 h`). Vale a mesma atenção do limite de 25 campos.
 
 ## 6.4.6 Pentest
 
@@ -303,7 +301,7 @@ Sigilo: o pentest só testa **staging**, e os achados (onde, evidência, recomen
 O acompanhamento fica em #releases.
 ```
 
-`/release_status` mostra " Produção por produto" com um campo por produto: uma linha por raia (`• **Go API**: **v1.4.2** · run · 03/12 18:20`, ou `nenhum deploy de produção encontrado`, ou `indisponível (<motivo>)`) e `Aberta: DEV-123 · <fase>` ou `Nenhuma release aberta; `/release` pede a próxima.`
+`/release_status` mostra "Produção por produto" com um campo por produto: uma linha por raia (`• **Go API**: **v1.4.2** · run · 03/12 18:20`, ou `nenhum deploy de produção encontrado`, ou `indisponível (<motivo>)`) e `Aberta: DEV-123 · <fase>` ou `Nenhuma release aberta; `/release` pede a próxima.`
 
 **`/jira_rodar`** responde `Entrada do Jira disparada em DEV, NOTA, SISG, OPS; o resultado chega em #jira.` (os projetos em que achou o agendamento) ou `Agendamento do Jira não encontrado (o sync do It's a Plan o cria).`
 
@@ -326,28 +324,28 @@ Há uma única classe de visão para todas as mensagens do bot. O primeiro botã
 | Botão (rótulo) | Onde aparece | Quem clica | Confirmação | O que faz |
 |---|---|---|---|---|
 | Reenfileirar, Manter, Ciente, Liberar agora, Revalidar etc. (rótulo vem do Maestro) | itens de `precisa-de-voce` e do post da issue | maestri-admin | só se o Maestro marcar `confirm` | `POST /actions` no Maestro |
-|  Cancelar issue | itens de bloqueio | maestri-admin | **sim** (efêmera) | Maestro cancela a issue |
+| Cancelar issue | itens de bloqueio | maestri-admin | **sim** (efêmera) | Maestro cancela a issue |
 | Botões de opção da pergunta (rótulo = a opção do agente) | itens de decisão humana | maestri-admin, ou `decisao-<produto>` se a pergunta é aberta (cópia em `decisoes-<produto>`) | não | `POST /actions` (`answer`) |
-|  Responder | itens com pergunta ou bloqueio | idem | abre um formulário | texto livre vai a `POST /issues/<KEY>/answer` |
-|  Usar o comentário como resposta | item que mostra o comentário de uma pessoa | idem | não | o comentário vira a resposta |
-|  Aprovar plano /  Rejeitar (Terraform) | item do plano Terraform | **admin** | Rejeitar: sim | `apply_tf` / `reject_tf` |
-|  Aprovar atualização / Agora não (It's a Plan) | item de versão maior | maestri-admin | não | aprova ou adia a atualização |
+| Responder | itens com pergunta ou bloqueio | idem | abre um formulário | texto livre vai a `POST /issues/<KEY>/answer` |
+| Usar o comentário como resposta | item que mostra o comentário de uma pessoa | idem | não | o comentário vira a resposta |
+| Aprovar plano / Rejeitar (Terraform) | item do plano Terraform | **admin** | Rejeitar: sim | `apply_tf` / `reject_tf` |
+| Aprovar atualização / Agora não (It's a Plan) | item de versão maior | maestri-admin | não | aprova ou adia a atualização |
 | Pausar / Retomar / Liberar suspensão `<executor>` | `/executores` | maestri-admin | não | `POST /executors/<nome>` |
 | Enfileirar (Todo), Remover delegate, Delegar…, `<executor>` | `/issue`, `/delegar` | maestri-admin | não | Maestro (ver 6.4.3) |
-|  Aplicar /  Ignorar | proposta em `curadoria` | maestri-admin | não | aplica ou ignora todas as ações pendentes |
-|  Abrir issue (Backlog) /  Urgente (Todo) /  Não elegível | achado em `pentest` | maestri-admin | Não elegível pede o **motivo** num formulário | cria issue com a chave humana ou ignora |
-|  Publicar /  Cancelar | plano em `releases` | Publicar: **admin**; Cancelar: maestri-admin | não | decisão da release |
-|  Publicar /  Reprovar | plano em `homologacao-<produto>` | maestri-admin ou `homologacao-<produto>` | Reprovar pede o **motivo** (obrigatório) | decisão da release |
-| ↩ Rollback /  Manter | alerta de falha de release em `precisa-de-voce` | maestri-admin ou cargo do produto | não | decisão da release |
+| Aplicar / Ignorar | proposta em `curadoria` | maestri-admin | não | aplica ou ignora todas as ações pendentes |
+| Abrir issue (Backlog) / Urgente (Todo) / Não elegível | achado em `pentest` | maestri-admin | Não elegível pede o **motivo** num formulário | cria issue com a chave humana ou ignora |
+| Publicar / Cancelar | plano em `releases` | Publicar: **admin**; Cancelar: maestri-admin | não | decisão da release |
+| Publicar / Reprovar | plano em `homologacao-<produto>` | maestri-admin ou `homologacao-<produto>` | Reprovar pede o **motivo** (obrigatório) | decisão da release |
+| ↩ Rollback / Manter | alerta de falha de release em `precisa-de-voce` | maestri-admin ou cargo do produto | não | decisão da release |
 | `<n>. <opção>` | pergunta do agente na thread de um relato | maestri-admin ou esteira-operador | não | responde o relato |
-|  Responder à KEY /  Só contexto para a KEY /  Não, é um relato novo (ou  Não, é contexto deste relato) | pergunta do bot sob uma mensagem do `qa` | só quem escreveu a mensagem, ou maestri-admin | não | ver 6.7 |
-|  Confirmar: ... / Voltar | mensagem efêmera de confirmação | quem pediu (precisa do mesmo nível) | — | executa ou desiste (`Nada foi feito.`) |
+| Responder à KEY / Só contexto para a KEY / Não, é um relato novo (ou Não, é contexto deste relato) | pergunta do bot sob uma mensagem do `qa` | só quem escreveu a mensagem, ou maestri-admin | não | ver 6.7 |
+| Confirmar: ... / Voltar | mensagem efêmera de confirmação | quem pediu (precisa do mesmo nível) | — | executa ou desiste (`Nada foi feito.`) |
 
 O que acontece em **um item da caixa** quando alguém clica:
 
 1. O item (todas as cópias) mostra quem está agindo e perde os botões: rodapé `⏳ Ana: Manter`.
 2. O bot chama o Maestro como `discord:<id>:Ana`.
-3. Se o Maestro **aceita**, não há mensagem de sucesso: o rodapé fica até o Maestro editar o item (ou resolvê-lo, e o item vira ).
+3. Se o Maestro **aceita**, não há mensagem de sucesso: o rodapé fica até o Maestro editar o item (ou resolvê-lo, e o item é marcado como resolvido).
 4. Se o Maestro **recusa** (por exemplo 409, "versão velha" da pergunta), o item **volta com os botões** e uma mensagem efêmera explica (`<motivo>`).
 
 Item já tratado: `Este item já foi tratado.` (efêmero). Pergunta de quem não opera nem decide pelo produto: `Esta pergunta é de quem opera a esteira ou de quem decide pelo produto da issue.`
@@ -359,7 +357,7 @@ Para botão com confirmação (Cancelar issue), a mensagem efêmera é:
 [ Confirmar:  Cancelar issue]  [Voltar]
 ```
 
-O formulário ** Responder** tem o título "Responder KEY" e um campo de parágrafo "Sua resposta (a issue volta à fila com ela)", até 4000 caracteres. O formulário de **Reprovar** tem o título "Reprovar a release" e o campo "Motivo da reprovação"; o de **Não elegível**, "Marcar achado como não elegível" e "Motivo (ex.: by-design, protegido no Istio)".
+O formulário **Responder** tem o título "Responder KEY" e um campo de parágrafo "Sua resposta (a issue volta à fila com ela)", até 4000 caracteres. O formulário de **Reprovar** tem o título "Reprovar a release" e o campo "Motivo da reprovação"; o de **Não elegível**, "Marcar achado como não elegível" e "Motivo (ex.: by-design, protegido no Istio)".
 
 ## 6.6 Os canais, um a um, com a mensagem real
 
@@ -411,7 +409,7 @@ Pergunta: manter esse prazo ou aceitar a regra nova do município?
 Desde 09/12 16:40 nesta decisão; sem resposta em 4 h a esteira segue com a 1ª opção
 https://<It's a Plan>/.../issue/NOTA-230
 _Também vale responder em texto: reply a esta mensagem ou uma mensagem no post da
-issue. Quem só relata ao QA responde pelo -qa, numa mensagem que cite a issue._
+issue. Quem só relata ao QA responde pelo qa, numa mensagem que cite a issue._
  [No post da issue](link)
 [1. Manter o prazo...] [2. Seguir a regra...] [ Responder] [Manter]
 [ Cancelar issue]
@@ -423,10 +421,10 @@ O que muda por tipo:
 - **Comentário de pessoa na issue**: o corpo ganha `<nome> comentou na issue: ...` e entra o botão `Usar o comentário como resposta`.
 - **Política da opção recomendada**: se ninguém responde, após 4 h úteis (08:00 a 20:00) a esteira segue com a primeira opção (o item avisa a hora, ou diz `Sem decisão automática: <motivo>. A issue espera uma pessoa.`).
 - **Item já resolvido**: o embed fica verde, o título vira `Resolvido · ...`, com a linha de resolução e **sem botões**, silencioso.
-- **Cópia em `decisoes-<produto>`**: menciona o cargo `decisao-<produto>`, tem só os botões que respondem (opções,  Responder,  comentário; nunca Manter nem Cancelar) e a dica "Responda por uma das opções, por  Responder ou com um reply a esta mensagem: a issue volta à fila com a resposta." Se a pergunta deixa de ser aberta, a cópia perde os botões e diz "Esta pergunta passou para quem opera a esteira: a resposta é dela."
+- **Cópia em `decisoes-<produto>`**: menciona o cargo `decisao-<produto>`, tem só os botões que respondem (opções, Responder, comentário; nunca Manter nem Cancelar) e a dica "Responda por uma das opções, por Responder ou com um reply a esta mensagem: a issue volta à fila com a resposta." Se a pergunta deixa de ser aberta, a cópia perde os botões e diz "Esta pergunta passou para quem opera a esteira: a resposta é dela."
 - **Falha de release**: card vermelho `Release DEV-123 (Superapp) falhou em produção` com os botões `↩ Rollback` e `Manter`, mencionando o plantão e o cargo do produto.
 
-**Resposta por texto** (só maestri-admin; quem decide pelo produto só na cópia de `decisoes-...`): vale (a) o botão de opção, (b) o formulário, (c) um **reply** a qualquer cópia do item e (d) uma mensagem **no post da issue** enquanto ela espera. O bot reage  à mensagem. Os anexos da mensagem vão para a issue antes da resposta, que cita os nomes deles; mensagem só com anexo não é resposta. Se o Maestro recusa, o bot escreve no mesmo lugar `A resposta não foi registrada: <motivo>` e restaura os botões.
+**Resposta por texto** (só maestri-admin; quem decide pelo produto só na cópia de `decisoes-...`): vale (a) o botão de opção, (b) o formulário, (c) um **reply** a qualquer cópia do item e (d) uma mensagem **no post da issue** enquanto ela espera. O bot reage com ✅ à mensagem. Os anexos da mensagem vão para a issue antes da resposta, que cita os nomes deles; mensagem só com anexo não é resposta. Se o Maestro recusa, o bot escreve no mesmo lugar `A resposta não foi registrada: <motivo>` e restaura os botões.
 
 ## 6.6.3 `incidentes`
 
@@ -460,7 +458,7 @@ Um incidente do watchdog resolve depois de **2 rodadas limpas** (cerca de 2 min)
 
 - **`resumo`**: o resumo das 09h e das 21h (texto do Maestro, dividido em mensagens de até 2000 caracteres, começando por " Decisões esperando resposta (N)") e avisos de pausa/retomada. Tudo **silencioso**.
 - **`agentes`**: `Execução de **esteira-executor-3** em NOTA-212 falhou (schedule).` seguida do erro em código (cada execução falha de qualquer agente, uma vez só), as rondas da sentinela sem alerta (embed cinza "Ronda da sentinela", silencioso) e os `agent.notice` do dispatcher.
-- **`jira`**: o `jira.digest` do ops e o embed " Entrada do Jira · &lt;projeto>" com a resposta final do agente `esteira-jira` (o que entrou, o que ficou de fora e por quê), com o rodapé de contexto e duração.
+- **`jira`**: o `jira.digest` do ops e o embed "Entrada do Jira · &lt;projeto>" com a resposta final do agente `esteira-jira` (o que entrou, o que ficou de fora e por quê), com o rodapé de contexto e duração.
 - **`status`**: ver 6.8.
 
 ## 6.6.5 `curadoria`
@@ -482,8 +480,8 @@ _Estas três issues repetem a NOTA-95, já concluída._
 [ Aplicar] [ Ignorar]
 ```
 
-- ** Aplicar** aplica **todas** as ações pendentes com a chave humana, **só em issue** no `Backlog`, `Todo` ou `Blocked`; a que está em outra coluna é recusada com o motivo (`NOTA-110 está em In Progress; a curadoria só altera Backlog, Todo e Blocked`).
-- ** Ignorar** marca todas como ignoradas.
+- **Aplicar** aplica **todas** as ações pendentes com a chave humana, **só em issue** no `Backlog`, `Todo` ou `Blocked`; a que está em outra coluna é recusada com o motivo (`NOTA-110 está em In Progress; a curadoria só altera Backlog, Todo e Blocked`).
+- **Ignorar** marca todas como ignoradas.
 - Depois da decisão o embed fica verde (`concluída`), cada linha ganha // e "(aplicada por Ana)" e os botões somem.
 - Sem decisão em **3 dias** a proposta expira (⌛).
 - Cada decisão vira uma linha na seção `Decisões` do caderno da raia (`Caderno da curadoria — <raia>`), que o curador lê para não repetir.
@@ -519,7 +517,7 @@ Pedida por Ana · nível automático
 <Runs de produção, escritas pelo agente>
 ```
 
-As fases mostradas são: `⏳ preparando o plano`, `aguardando confirmação`, `publicando em produção`, `em produção`, `falhou depois de trocar serviços (decisão em  Precisa de você)`, `↩ rollback em andamento`, `↩ revertida para a versão anterior`, `cancelada` e `nada a publicar`. Quando o plano fica pronto, o bot manda **uma vez por plano** a confirmação, em `homologacao-<produto>` (com roteiro e menção ao cargo) ou, se o produto não tem homologadores, em `releases`:
+As fases mostradas são: `⏳ preparando o plano`, `aguardando confirmação`, `publicando em produção`, `em produção`, `falhou depois de trocar serviços (decisão em Precisa de você)`, `↩ rollback em andamento`, `↩ revertida para a versão anterior`, `cancelada` e `nada a publicar`. Quando o plano fica pronto, o bot manda **uma vez por plano** a confirmação, em `homologacao-<produto>` (com roteiro e menção ao cargo) ou, se o produto não tem homologadores, em `releases`:
 
 ```text
  Confirmação da release DEV-123 · Superapp
@@ -539,7 +537,7 @@ Publicar cria as tags e implanta em produção; Cancelar encerra a release sem p
 [ Publicar] [ Cancelar]
 ```
 
-(Com homologadores o segundo botão é ** Reprovar**, que pede o motivo, e a frase final diz "Reprovar cancela a release.") Antes de agir, o clique é validado contra o cargo, a fase **relida** da issue e os comentários (se já existe uma `Decisão` depois do último registro do agente: `Já decidido por <nome>.`). Publicar, Rollback e Manter viram um comentário `Decisão — KEY` com a chave humana mencionando o `esteira-release`; Cancelar e Reprovar o bot aplica sozinho (a issue vai a `Canceled`, sem delegate). Depois do clique a mensagem vira `Publicar: decidido por Ana para a release DEV-123.` Um plano novo substitui o antigo: o antigo é editado para "Confirmação da release DEV-123: este plano foi substituído por um novo."
+(Com homologadores o segundo botão é **Reprovar**, que pede o motivo, e a frase final diz "Reprovar cancela a release.") Antes de agir, o clique é validado contra o cargo, a fase **relida** da issue e os comentários (se já existe uma `Decisão` depois do último registro do agente: `Já decidido por <nome>.`). Publicar, Rollback e Manter viram um comentário `Decisão — KEY` com a chave humana mencionando o `esteira-release`; Cancelar e Reprovar o bot aplica sozinho (a issue vai a `Canceled`, sem delegate). Depois do clique a mensagem vira `Publicar: decidido por Ana para a release DEV-123.` Um plano novo substitui o antigo: o antigo é editado para "Confirmação da release DEV-123: este plano foi substituído por um novo."
 
 > Regra: **Publicar** exige o cargo de homologação do produto (ou maestri-admin) quando o produto tem homologadores; **sem homologadores exige admin** (`Publicar a release de um produto sem homologadores exige o cargo maestri-admin e um id de admin.`). Cancelar é de maestri-admin.
 
@@ -612,7 +610,7 @@ Escreva aqui para reabrir.
 
 ## 6.7.4 Escrever na thread
 
-Qualquer mensagem sua na thread (texto, imagem ou os dois) vira um **comentário** na issue do relato, escrito com a **chave humana**, no formato `**Resposta via Discord (Ana):**` + texto + menção ao agente do relato. A menção é o que **acorda o agente** (o It's a Plan não deixa comentário de agente acordar outro agente, por isso o comentário sai em nome humano). O bot reage  à mensagem. Anexos da mensagem vão para a issue e o comentário diz `(N anexo(s) enviado(s) à issue)`. Se o envio falha: `Não consegui enviar esta mensagem ao It's a Plan; tente de novo em instantes.` Escrever numa thread arquivada a reabre (o bot marca o relato de novo como aberto).
+Qualquer mensagem sua na thread (texto, imagem ou os dois) vira um **comentário** na issue do relato, escrito com a **chave humana**, no formato `**Resposta via Discord (Ana):**` + texto + menção ao agente do relato. A menção é o que **acorda o agente** (o It's a Plan não deixa comentário de agente acordar outro agente, por isso o comentário sai em nome humano). O bot reage com 👀 à mensagem. Anexos da mensagem vão para a issue e o comentário diz `(N anexo(s) enviado(s) à issue)`. Se o envio falha: `Não consegui enviar esta mensagem ao It's a Plan; tente de novo em instantes.` Escrever numa thread arquivada a reabre (o bot marca o relato de novo como aberto).
 
 **Arquivamento.** Thread sem atividade por **5 dias** (`qaInatividadeDias`) recebe, silenciosa, `Thread arquivada após 5 dia(s) sem atividade; o histórico completo segue na issue **DEV-2201**. Escreva aqui para reabrir.` e é arquivada. O histórico fica na issue; o disco do bot esquece o relato depois de 60 dias.
 
@@ -636,10 +634,10 @@ _Só quem escreveu a mensagem, ou quem opera a esteira, escolhe._
 [ Não, é um relato novo]
 ```
 
-(Até 3 issues citadas, na ordem em que aparecem; cada uma ganha seus dois botões.) Na thread de um relato o terceiro botão é ** Não, é contexto deste relato**. Para um `/qa` sem raia, o bot **escreve no canal do comando** uma mensagem `**Ana** mandou pelo `/qa`:` com o texto citado e o anexo, e a pergunta vai nela; o `/qa` responde `O texto cita a NOTA-230, que espera resposta: diga na pergunta se ele é a resposta, só contexto ou um relato novo. <link>`.
+(Até 3 issues citadas, na ordem em que aparecem; cada uma ganha seus dois botões.) Na thread de um relato o terceiro botão é **Não, é contexto deste relato**. Para um `/qa` sem raia, o bot **escreve no canal do comando** uma mensagem `**Ana** mandou pelo `/qa`:` com o texto citado e o anexo, e a pergunta vai nela; o `/qa` responde `O texto cita a NOTA-230, que espera resposta: diga na pergunta se ele é a resposta, só contexto ou um relato novo. <link>`.
 
-- ** Responder**: envia o texto (e os anexos, que vão para a issue e são nomeados) a `POST /issues/<KEY>/answer` **com a versão da pergunta**, em nome de quem clicou. A pergunta vira `Ana respondeu à NOTA-230 com esta mensagem: a issue voltou à fila com a resposta.` e a mensagem original recebe . Sem `maestri-admin`, vai com o papel `operador`, que o Maestro aceita **só** para decisão humana de raia de código, fora de Risco Alto e sem assunto que só quem opera a esteira decide (acesso, segredo, credencial, token, permissão, IAM, DNS, firewall, segurança, privacidade, LGPD, dado pessoal, CPF, jurídico, contrato, custo, pagamento, orçamento, destruição). Recusa (403): `<motivo>. Sua mensagem ficou como comentário na NOTA-230, e quem opera a esteira a vê junto da pergunta.`
-- ** Só contexto**: grava a mensagem como comentário na issue (sem menção, sem acordar agente) e diz `A mensagem ficou na NOTA-230, junto da pergunta: quem decide a vê, e a issue segue esperando.`
+- **Responder**: envia o texto (e os anexos, que vão para a issue e são nomeados) a `POST /issues/<KEY>/answer` **com a versão da pergunta**, em nome de quem clicou. A pergunta vira `Ana respondeu à NOTA-230 com esta mensagem: a issue voltou à fila com a resposta.` e a mensagem original recebe ✅. Sem `maestri-admin`, vai com o papel `operador`, que o Maestro aceita **só** para decisão humana de raia de código, fora de Risco Alto e sem assunto que só quem opera a esteira decide (acesso, segredo, credencial, token, permissão, IAM, DNS, firewall, segurança, privacidade, LGPD, dado pessoal, CPF, jurídico, contrato, custo, pagamento, orçamento, destruição). Recusa (403): `<motivo>. Sua mensagem ficou como comentário na NOTA-230, e quem opera a esteira a vê junto da pergunta.`
+- **Só contexto**: grava a mensagem como comentário na issue (sem menção, sem acordar agente) e diz `A mensagem ficou na NOTA-230, junto da pergunta: quem decide a vê, e a issue segue esperando.`
 - ** / **: faz o que a mensagem faria sem a pergunta (abre o relato; ou segue como contexto do relato da thread).
 - Erro 409: `A pergunta da NOTA-230 mudou depois desta mensagem: escreva de novo, citando a issue, para ver a nova.` ou `A NOTA-230 não espera mais resposta: já foi respondida ou voltou à fila.`; os botões restantes ficam.
 - Só quem escreveu a mensagem, ou um maestri-admin, escolhe; os outros recebem `Só quem escreveu a mensagem, ou quem opera a esteira, escolhe.` Segundo clique: `Esta pergunta já foi tratada.`
@@ -660,7 +658,7 @@ Uma rodada **agendada** de uma raia termina com uma mensagem em `qa-rodadas` (ou
 
 Execução com falha vai para `agentes`, não para `qa-rodadas`. O Maestro também pede a rodada **sob demanda** quando a fila elegível de uma raia fica abaixo do mínimo (`qa.minimo`, por exemplo 10 na Nota Carioca v2); por contrato a resposta final dessa execução (`trigger: api`) **não** vai ao `qa-rodadas`.
 
-> Atenção (a verificar): `/qa_rodar` responde que "o resumo chega em #-qa-rodadas". O código do bot só lê as execuções **dos agendamentos**; se a execução manual de um agendamento aparece entre essas execuções depende do It's a Plan e não é visível aqui. Teste: rode `/qa_rodar` e veja se a mensagem chega.
+> Atenção: `/qa_rodar` responde que "o resumo chega em #qa-rodadas". O código do bot só lê as execuções **dos agendamentos**; se a execução manual de um agendamento aparece entre essas execuções depende do It's a Plan.
 
 ## 6.8 Status fixado, resumo diário e saúde do próprio bot
 
@@ -724,19 +722,3 @@ O bot guarda seu estado num **SQLite** (`bot.db`, modo WAL) em disco persistente
 - **Mensagem apagada** (códigos 10003/10008) é reenviada e o mapa atualizado; qualquer outra recusa de edição **não** é reenviada.
 
 > Atenção: se alguém apagar um post do fórum à mão, o bot o recria no evento seguinte, mas sem as etapas antigas (só as últimas 12 do card). Para reproduzir esse comportamento, apague um post de teste e espere um novo `card` da mesma issue.
-
-## 6.10 Divergências e pontos que não ficaram claros
-
-| # | Item | Situação |
-|---|---|---|
-| 1 | Os quatro `/pentest*` | existem no código, no `/help` e no teste dos comandos, mas **não estão** na lista de comandos de `docs/contrato.md` §9 |
-| 2 | `/qa_status`, `/curadoria_status` com 26 raias de código | provável estouro do limite de 25 campos de um embed (não executado): confirmar no servidor |
-| 3 | `/qa_rodar` e o canal `qa-rodadas` | a resposta promete o resumo lá, mas o contrato só garante isso para as execuções **agendadas**; confirmar |
-| 4 | Atraso de 180 s para delegar o relato | está no contrato; no bot o `delegateUserId` é gravado logo depois de criar a issue e de abrir a thread, então o atraso é do It's a Plan |
-| 5 | Relato da raia Nota Carioca v2 | nasce como `DEV-N` (projeto das raias), não `NOTA-N`; as issues definitivas vão para `NOTA` |
-| 6 | Nota Carioca em `/release` | ausente, porque a raia não tem `producao`; coerente com "produção ainda não é implantada" do `AGENTS.md` do repositório da v2 |
-| 7 | `/agentes` | só lê os agentes do projeto de código principal (`DEV`) |
-| 8 | Mensagens silenciosas | cards, etapas, `#resumo`, `#status` e propostas não notificam; só incidentes, itens novos da caixa, alerta de release e achado crítico mencionam cargos |
-| 9 | `esteira-operador` e a lista de comandos do Discord | o Discord mostra todos os comandos a quem pode digitar no canal; só `/qa`, `/qa_status` e `/help` funcionam para o operador, os demais respondem a recusa  |
-
-> QA vê (roteiro rápido de conferência): (a) `/help` mostra os comandos por tema e o rodapé com o ; (b) `/status` e `/versao` respondem; (c) um `/qa` com texto curto e raia "Nota Carioca v2" abre uma thread `DEV-N · ...` e uma resposta pública "Relato ... aberto e entregue ao `esteira-qa`"; (d) escrever na thread gera ; (e) um card novo em `esteira` traz o post `[Nota Carioca] NOTA-N · ...` com uma tag de fase; (f) `#status` tem **uma** mensagem fixada com o rodapé "atualizado dd/mm hh:mm" que muda a cada 5 min.

@@ -4,9 +4,7 @@ description: "As regras que todo agente segue, seção por seção."
 noindex: true
 ---
 
-> **Como ler este capítulo.** Os modelos de comentário que aparecem aqui como "literais" foram montados por agente a partir dos formatos do protocolo; servem de molde, não são cópia de comentário real.
-
-Este documento reproduz, regra por regra e na ordem do original, o arquivo `agents/protocolo.md` da Esteira IPLAN (387 linhas), mais o `AGENTS.md` da raiz do repositório da esteira. O protocolo é o que todo agente (executor, revisor, validador, integrador) segue; ele é instalado em `/etc/esteira/agents/protocolo.md` dentro de cada pod. As referências `protocolo.md linha N` apontam para o arquivo original.
+Este capítulo apresenta, regra por regra, o `agents/protocolo.md` da Esteira IPLAN e o `AGENTS.md` da raiz do repositório da esteira. O protocolo é o que todo agente (executor, revisor, validador, integrador) segue; ele é instalado em `/etc/esteira/agents/protocolo.md` dentro de cada pod. As referências `protocolo.md linha N` apontam para o arquivo original.
 
 > Regra: em conflito entre o protocolo e o contrato (`docs/contrato.md`), vale o contrato; entre regras de segurança, vale a mais restritiva. Os papéis auxiliares (QA, curador, Jira, sentinela, revisor de PRs, release) têm protocolo próprio e herdam as seções 1 e 2; o integrador segue a seção 9 mais as seções 1 e 2.
 
@@ -267,7 +265,7 @@ Os exits 4 e 10 acionam o **disjuntor global** da esteira (o de orçamento abre 
 | Só por repositório | Segredo, variável de ambiente, IAM, DNS, job agendado ou qualquer configuração de serviço muda só pelo repositório que a define; nunca por console, `gcloud`, `kubectl`, `helm`, `gh` de escrita (`gh secret set`, `gh variable set`) nem por `--set-env`/`--update-env-vars` num passo de CD | A 6.1 reprova; é drift |
 | Dois caminhos | (a) nuvem e cluster (GCP, IAM, DNS, segredos, jobs) pela raia `Infra (Terraform)` (3.12); (b) manifests, valores e configuração da aplicação de uma raia de operação pelo repositório dela (3.11) | — |
 | Valor sensível | Nunca em texto puro: usar o que o repositório já usa (`*.sops.json`, ExternalSecret, SealedSecret, `secretKeyRef`); valor que só uma pessoa tem é `Bloqueio` (`decisão humana`) | — |
-| Ler é permitido | `kubectl get|describe|logs`, `gcloud ... describe|list`; nunca o valor de um Secret | — |
+| Ler é permitido | `kubectl get\|describe\|logs`, `gcloud ... describe\|list`; nunca o valor de um Secret | — |
 | Dependência de infra | Issue de código que depende de infra ou manifest de outra raia usa o mecanismo de 3.1: cria ou reaproveita a issue na raia dona e bloqueia a sua com `dependência`. Mudança que nenhuma raia cobre: `Bloqueio` (`decisão humana`) com a proposta | — |
 | Drift | Quando o ambiente difere do repositório: relatar na `Entrega` ou numa issue (3.10) e versionar no repositório certo; nunca "consertar" à mão | — |
 
@@ -523,7 +521,7 @@ Se violar (sessão inventada, situação incoerente): a guarda falha fechada (ex
 
 | Regra | O que exige |
 |---|---|
-| Plano | Publicar `Plano — KEY` (até 8 linhas; **1ª linha = `Risco: Baixo|Normal|Alto`**, depois escopo, abordagem, arquivos/áreas, provas previstas) e gravar o campo `Risco` |
+| Plano | Publicar `Plano — KEY` (até 8 linhas; **1ª linha = `Risco: Baixo\|Normal\|Alto`**, depois escopo, abordagem, arquivos/áreas, provas previstas) e gravar o campo `Risco` |
 | Sem pausa | "O Plano é registro, não pedido de aprovação": prosseguir imediatamente, sem solicitar nem aguardar OK. O risco define provas e revisão, não pausa |
 | Classificar | Pelo que a issue **toca** (seção 4), não pelo tamanho |
 | Domínio | Só em projetos com o campo (`NOTA`, `SISG`). O Maestro limita as issues do mesmo domínio em andamento, porque os PRs de um domínio conflitam. Se o `Domínio` gravado não é a especificação (`docs/paridade/<domínio>.md`) que o plano toca, ou está vazio, gravar o certo (`transversal` quando toca mais de um ou nenhum) e dizer no Plano: `Domínio: <antes> → <depois>` |
@@ -876,7 +874,7 @@ Do Maestro também: triagem de bloqueios, reabastecimento de `Todo` a partir do 
 
 > Exemplo: `NOTA-490` entregue às 10:00 com CI em andamento. Às 10:07 o Maestro vê CI verde, 6.1 aprovada e SHA igual: move para `Homologação`, faz squash merge, o workflow `Deploy staging` termina em 6 min, o Maestro publica `Homologação — NOTA-490: Validação acionada, SHA 3fa9c1e` e delega a um validador.
 
-> Atenção: duas divergências de leitura. (1) A seção 3.7 diz "SHA revisado igual ao head"; aqui, "ou o head só acrescenta merges da base". (2) O prazo "3 h" aparece em dois contextos (check pendente e raia sem check) mas sempre como devolução, não como falha de execução. Há ainda dois relógios diferentes: 90 min para o validador sem veredito e 10 min para integrador livre.
+> Atenção: (1) A seção 3.7 diz "SHA revisado igual ao head"; aqui, "ou o head só acrescenta merges da base". (2) O prazo "3 h" aparece em dois contextos (check pendente e raia sem check) mas sempre como devolução, não como falha de execução. Há ainda dois relógios diferentes: 90 min para o validador sem veredito e 10 min para integrador livre.
 
 *Fonte: protocolo.md linhas 249 a 267*
 

@@ -4,7 +4,7 @@ description: "As 53 raias, a anatomia de uma raia, Nota Carioca v2 e SISGEN v2."
 noindex: true
 ---
 
-Este capítulo descreve a **configuração que decide o que a esteira faz com cada repositório**: quem agrupa quem (produtos), como cada repositório é tratado (raias), quem pode entrar no staging com qual conta, como algo chega à produção (release), como a infraestrutura é alterada (raia Terraform) e como um repositório novo entra sozinho. Tudo foi lido nos arquivos de `config/`, no código do Maestro (`maestro/`), do runner (`runner/`), do Terraform (`terraform/`) e nos documentos `docs/contrato.md`, `docs/guia-novas-raias-e-clusters.md` e `docs/plano-convergencia.md`. Onde o código e o texto divergem, o texto do código vale e a divergência aparece em `> Atenção:`.
+Este capítulo descreve a **configuração que decide o que a esteira faz com cada repositório**: quem agrupa quem (produtos), como cada repositório é tratado (raias), quem pode entrar no staging com qual conta, como algo chega à produção (release), como a infraestrutura é alterada (raia Terraform) e como um repositório novo entra sozinho. A configuração fica em `config/`; as regras, em `docs/contrato.md` e `docs/guia-novas-raias-e-clusters.md`.
 
 > Regra: o contrato (`docs/contrato.md`) é a fonte da intenção; `config/*.json` é o estado real. Quando os dois discordam, a configuração real é o que o Maestro executa, porque ele valida e carrega os arquivos na partida e **não sobe** se eles forem inválidos (falha fechada).
 
@@ -545,7 +545,7 @@ entrega válida ──► plano_tf (Job tf-plan-<issue>-<sha7>, SA esteira-tf-pl
 5. Roda o plano final `plan -target=<alvo>... -out` no candidato e calcula o **hash** (sha256 dos alvos com ações e valores planejados, sensíveis mascarados).
 6. A última linha do stdout é `ESTEIRA_TF_RESULT <json>`. Nunca imprime o texto do plano nem valores; o stderr passa por `sanitizar` (remove linhas que parecem segredo, trechos de código e ANSI, no máximo 15 linhas).
 7. `ok` → comentário `**Plano Terraform — KEY**` na issue e no PR (por unidade: alvos e ações), fase `aguardando_apply` e item na caixa. A espera da pessoa fica **fora da vaga da raia**: as entregas seguintes planejam e esperam o clique, cada uma com o seu item.
-8. ** Aprovar plano** (`apply_tf:<KEY>`) e ** Rejeitar** (`reject_tf:<KEY>`) exigem `maestri-admin` e ID de admin e ficam **presos ao hash** que a pessoa viu: plano que mudou depois do clique não é aplicado.
+8. **Aprovar plano** (`apply_tf:<KEY>`) e **Rejeitar** (`reject_tf:<KEY>`) exigem `maestri-admin` e ID de admin e ficam **presos ao hash** que a pessoa viu: plano que mudou depois do clique não é aplicado.
 9. Aprovado e vaga livre: se a `main` andou, replaneja; hash igual ao aprovado, a aprovação vale ("Aprovação mantida") e aplica sem outro clique; hash diferente, a pergunta volta ("o plano mudou").
 10. Aplicação: `terragrunt apply` do arquivo de plano que acabou de gerar, unidade por unidade, na ordem declarada. Sucesso: o Maestro faz o merge (squash) e segue para a validação.
 
@@ -558,7 +558,7 @@ entrega válida ──► plano_tf (Job tf-plan-<issue>-<sha7>, SA esteira-tf-pl
 | `destrutivo` | algum alvo com `delete` ou `replace`; sai com o plano final e o `hash`, para uma pessoa aprovar |
 | Aplicação **automática** (sem clique) | **todas** as unidades com alvo são de staging (`<projeto>/<módulo>/stg`) **e** `Risco` Baixo ou Normal. Se há `delete`/`replace`, cada endereço precisa estar escrito literalmente no `Plano de infra` |
 | Espera o clique | qualquer alvo fora de staging (produção) ou `Risco` Alto |
-| Pausa da raia | com a esteira da raia pausada, a automática espera a retomada; ** Rejeitar** antes do tick seguinte vence |
+| Pausa da raia | com a esteira da raia pausada, a automática espera a retomada; **Rejeitar** antes do tick seguinte vence |
 | Timeout do Job de plano | 1800 s (`MAESTRO_TF_PLAN_TIMEOUT_S`) |
 | Timeout do Job de aplicação | 3600 s (`MAESTRO_TF_APPLY_TIMEOUT_S`) |
 | `backoffLimit` do Job | 0; `lock-timeout` do state 5 min |
@@ -580,7 +580,7 @@ Projetos e unidades da raia (`deploy.terraform.projetos`):
 
 PR que mexe fora desses diretórios é devolvido; o Job planeja só as unidades dos projetos que o PR toca (`TF_UNIDADES`, ex.: `superapp/k8s/stg`).
 
-**Exemplo.** Um PR muda um recurso só em `superapp/k8s/stg`, com `Risco: Normal`. O plano sai `ok` com 1 alvo e o `hash`; a regra automática vale e o Maestro aplica **sem clique**, e o comentário do plano diz por quê. O mesmo PR, com `Risco: Alto` ou tocando `superapp/k8s/prod`, espera o clique em ** Aprovar plano**.
+**Exemplo.** Um PR muda um recurso só em `superapp/k8s/stg`, com `Risco: Normal`. O plano sai `ok` com 1 alvo e o `hash`; a regra automática vale e o Maestro aplica **sem clique**, e o comentário do plano diz por quê. O mesmo PR, com `Risco: Alto` ou tocando `superapp/k8s/prod`, espera o clique em **Aprovar plano**.
 
 **QA vê.** O comentário `Plano Terraform — KEY` (alvos e ações por unidade, drift só em contagem), o campo `Esteira` (`plano`, `aguardando aplicação`, `aplicando`), o item `tf:<KEY>` no Discord e a decisão registrada ("aplicar o plano do commit `<sha>`"). Em staging com risco baixo, **não há** pedido de aprovação, apenas o comentário.
 
@@ -651,7 +651,7 @@ PR que mexe fora desses diretórios é devolvido; o Job planeja só as unidades 
 5. Triagem de cada achado: confirma no código, no contexto da infra (Istio, WAF, Ingress) e contra duplicatas e decisões anteriores.
 6. Atualiza o `Caderno do pentest — <produto>` (documento do `OPS`), **sem tocar** em `## Decisões`.
 7. Responde com até 8 linhas e um bloco `json` (`status`, `produto`, `modo`, `data`, `shas`, `faltando`, `achados`).
-8. O bot publica cada achado em `pentest` com ** Abrir issue (Backlog)**, ** Urgente (Todo)** e ** Não elegível / By-design**; a issue só nasce pelo botão e a decisão é gravada em `## Decisões`.
+8. O bot publica cada achado em `pentest` com **Abrir issue (Backlog)**, **Urgente (Todo)** e **Não elegível / By-design**; a issue só nasce pelo botão e a decisão é gravada em `## Decisões`.
 
 **Regras e números.**
 
@@ -667,9 +667,9 @@ PR que mexe fora desses diretórios é devolvido; o Job planeja só as unidades 
 | Caderno | guarda as 40 rodadas mais recentes |
 | Prioridade nas contas | cede a conta ao validador que a espera |
 
-**Exemplo.** Rodada `deep` para um produto de criticidade `alta`: o Strix testa o staging, a triagem fica com 2 achados, o bot os posta em `pentest` e uma pessoa clica em ** Abrir issue (Backlog)** no primeiro e ** Não elegível** no segundo.
+**Exemplo.** Rodada `deep` para um produto de criticidade `alta`: o Strix testa o staging, a triagem fica com 2 achados, o bot os posta em `pentest` e uma pessoa clica em **Abrir issue (Backlog)** no primeiro e **Não elegível** no segundo.
 
-**QA vê.** O canal `pentest` (achados e `bloqueado_catalogo` com o que falta no Backstage) e o `Caderno do pentest — <produto>` no `OPS`. Se Nota Carioca e SISGEN entram no pentest depende de existir um sistema deles com os metadados exigidos no Backstage. Isso **não foi verificado** (o contrato não lista produtos do pentest).
+**QA vê.** O canal `pentest` (achados e `bloqueado_catalogo` com o que falta no Backstage) e o `Caderno do pentest — <produto>` no `OPS`. Se Nota Carioca e SISGEN entram no pentest depende de existir um sistema deles com os metadados exigidos no Backstage.
 
 > Atenção: o contrato (§3.7) nomeia dois segredos do papel (`STRIX_BIFROST_API_KEY` e `BACKSTAGE_TOKEN`), mas `config/papeis.json` lista **um terceiro** (`GITLAB_TOKEN`) que o texto não explica. Só o nome interessa aqui; o valor não é lido.
 
@@ -715,27 +715,4 @@ Decisões do corte (03/11): homologação é a **validação 6.2**, ativa nas 22
 
 **QA vê.** Nada diretamente: é um documento de projeto. Serve para entender **por que** a esteira é como é (rollback do corte, `convergencia` como branch, categoria "Maestro IPLAN" no Discord, `/limpar_legado`).
 
-> Atenção: o arquivo não tem marcação de pronto por frente (só W3b e o corte). Não dá para afirmar a partir dele que W1, W2, W4 e W5 estão 100% concluídas; o que se confirma é que **o comportamento que descrevem aparece no contrato e no código atuais**. A pendência `OPS-41` é de 30/10/2026 e não foi acompanhada.
-
 *Fonte: docs/plano-convergencia.md:1-195*
-
----
-
-## 9.11 Divergências e dúvidas consolidadas
-
-| # | Divergência ou lacuna | Onde |
-|---|---|---|
-| 1 | Guia diz que Terraform "ainda não é raia"; a raia `infra` existe e está ativa | guia:44; raias.json:787 |
-| 2 | Guia lista "mais de 25 raias" como lacuna; o bot usa autocomplete e há 53 raias | guia:264; bot/autocomplete.py:1-21 |
-| 3 | Guia diz nome ≤ 20 caracteres; 3 raias do `OPS` passam (aepp 29, salesforce-bridge 24, bcadastro 21); o teste só cobre código | guia:219; test_config_real.py:68-69 |
-| 4 | `jira.comentar = false` na `nota-carioca-v2` não está descrito (o contrato só cita a `sisgen-v2`); a nota **importa** do Jira (`NFSE`) mas não devolve | contrato:171; raias.json:1527+ |
-| 5 | A nota de validação da `nota-carioca-v2` e o `AGENTS.md` dela omitem o perfil Tomador, que tem pool de 6 | raias.json (notas); contrato:337 |
-| 6 | `GITLAB_TOKEN` está em `papeis.json` no papel `pentest` e o contrato só nomeia dois segredos | papeis.json; contrato:377-378 |
-| 7 | Plano de convergência cita 22 raias e ~10 produtos; hoje são 53 e 31 | plano; raias.json |
-| 8 | Campos suportados e **sem uso** no config real: `deploy.apps`, `producao.migracoes`, `qa` fora das 2 modernizações | config.py; raias.json |
-| 9 | Seções do contrato fora de ordem (3.7 antes de 3.3) | contrato:374-388 |
-| 10 | Segredo de homologação não é por raia (lacuna 3 do guia): as variáveis do Oracle da nota valem para executor e QA de qualquer raia | guia:263; papeis.json |
-| 11 | Não está claro quem exatamente pode clicar em **Rollback** e **Manter** (o contrato fala em "pessoa") nem quem pode agir nos botões de `pentest` | contrato:444-449, 386 |
-| 12 | Nota e SISGEN: sem release, sem `homologacao`, sem `decisao`. Se o pentest os cobre depende do Backstage, **não verificado** | produtos.json; contrato:381 |
-
-*Fonte: leitura cruzada dos arquivos citados em cada seção deste capítulo.*

@@ -4,11 +4,7 @@ description: "Como o PR vira main, vira staging e é validado."
 noindex: true
 ---
 
-> **Como ler este capítulo.** As fontes deste capítulo citam arquivo e função; parte do texto é paráfrase do código, sem número de linha.
-
-Este capítulo descreve o que o Maestro (o orquestrador da Esteira IPLAN) faz com uma entrega depois que o executor a entrega: da conferência do PR ao Done. Os valores são os da raia `nota-carioca-v2` (repositório `prefeitura-rio/nota-carioca-v2`, branch `main`, projeto `NOTA`), lidos em `config/raias.json` e nos padrões de `maestro/config.py`.
-
-> Atenção: as citações de fonte usam `arquivo` e a função onde a regra está, não o número da linha, porque o código muda a cada merge. Procure a função pelo nome.
+Este capítulo descreve o que o Maestro (o orquestrador da Esteira IPLAN) faz com uma entrega depois que o executor a entrega: da conferência do PR ao Done. Os valores são os da raia `nota-carioca-v2` (repositório `prefeitura-rio/nota-carioca-v2`, branch `main`, projeto `NOTA`), definidos em `config/raias.json` e nos padrões de `maestro/config.py`.
 
 ## Visão geral: a raia e as fases do item
 
@@ -181,7 +177,7 @@ Se o GitHub recusa:
 
 > Exemplo: o PR #700 está verde, mas o ruleset exige uma review que o App não pode dar. O Maestro tenta `--admin` e é recusado. A NOTA-520 vira `parada`; surge o item `regra-merge:nota-carioca-v2`. Às 30, 60, 90 min o Maestro tenta de novo. Quando o administrador põe o App no bypass, o merge passa sozinho.
 
-> QA vê: comentário `Homologação — KEY` "O GitHub recusa o merge do PR #700 pela regra da branch main, e o App da esteira não é bypass dela"; item  `regra-merge`.
+> QA vê: comentário `Homologação — KEY` "O GitHub recusa o merge do PR #700 pela regra da branch main, e o App da esteira não é bypass dela"; item `regra-merge`.
 
 *Fonte: prepare.py (merge, merge_gate, MAX_MERGE_ATTEMPTS), regra.py (hold_rule, retry_due)*
 
@@ -391,7 +387,7 @@ Não especula quando: main quebrada (suspeita ou confirmada), deploy quebrado, r
 
 Desde 30/11/2026 o token do Maestro tem a permissão `workflows`, então workflows sem as marcas acima entram no trem normalmente.
 
-> QA vê: item  `merge-pessoa` no Discord; `Esteira = parada`; o PR precisa ser mergeado por uma pessoa.
+> QA vê: item `merge-pessoa` no Discord; `Esteira = parada`; o PR precisa ser mergeado por uma pessoa.
 
 *Fonte: workflow_risco.py, merge_pessoa.py, trem_fluxo.py:train_pass*
 
@@ -469,7 +465,7 @@ A segunda reprovação da mesma issue (label `Reprovado homologação` já prese
 
 > Exemplo: SHA `abc1234` implantado. O validador `val-1` é acionado às 10:20. Às 11:50 (90 min) não há veredito; `val-2` é acionado. `val-2` publica `APROVADO` com `SHA validado = abc1234`. A issue vai a Done e o label `Reprovado homologação` é tirado, se havia. Se `val-2` também ficasse mudo, a issue iria a Blocked com `validação inconclusiva`.
 
-> QA vê: campos `Validação 6.2`, `Classificação 6.2`, `SHA validado`; comentários `Homologação — KEY` e `Validação de Staging — KEY`; coluna Done; label `Reprovado homologação`; item `validador-falhou:<KEY>` ou `sem-validador:<KEY>` no .
+> QA vê: campos `Validação 6.2`, `Classificação 6.2`, `SHA validado`; comentários `Homologação — KEY` e `Validação de Staging — KEY`; coluna Done; label `Reprovado homologação`; item `validador-falhou:<KEY>` ou `sem-validador:<KEY>` no `precisa-de-voce`.
 
 *Fonte: validate.py (dispatch, outcome, decide, wait_validator, next_validator), lane.py (finish_done, park_inconclusive), contrato §5.4 passos 7 e 8*
 
@@ -506,14 +502,14 @@ A segunda reprovação da mesma issue (label `Reprovado homologação` já prese
 **Passo a passo.**
 
 1. Suspeita: o commit mais novo (entre os 8 últimos, `SCAN`) com checks concluídos e vermelho. O Maestro grava `main_quebrada:<raia>`, reexecuta os jobs e registra `main_quebrada`. O fluxo não muda.
-2. Confirmação (histórico `main_quebrada_confirmada`, aviso  em `#resumo`), em qualquer um destes casos: a reexecução fica vermelha (depois de 120 s); o commit mais novo também falha; ou passam 75 min (`main_broken_confirm_s`) sem concluir.
+2. Confirmação (histórico `main_quebrada_confirmada`, aviso em `#resumo`), em qualquer um destes casos: a reexecução fica vermelha (depois de 120 s); o commit mais novo também falha; ou passam 75 min (`main_broken_confirm_s`) sem concluir.
 3. Um vermelho só confirma se repete um teste que já falhou, ou se não diz qual teste falhou. Testes novos são tratados como intermitentes: reexecuta até 2 vezes por commit (`main_quebrada_reexecutada`). Leitores reconhecem as saídas de Go (`--- FAIL`), Vitest, Playwright e pytest.
 4. Reexecução verde: `main_quebrada_passageira`, sem issue.
 5. Conserto: abre uma issue `urgent` na Todo, `Domínio = transversal`, com título `main quebrada: <checks até 3> vermelho na <branch> em <sha7>` (com " (2ª tentativa)" quando é o caso) e descrição que começa com `**Main quebrada:** <raia> <sha>`. Delega a um integrador livre ou a um executor livre fora do teto (`delegate_fixes`). Histórico `conserto_aberto`.
 6. Furar a fila (`clear_the_way`): aborta o trem em CI (cancela os runs), aborta o especulativo e devolve à candidata o item em preparação. O PR do conserto vai sozinho num trem, sem esperar a vaga, e nunca é segurado.
 7. PRs que falham só nos mesmos checks da main ficam segurados (`hold.py`): item `parada` só para eles, sem pausar a raia, com um item único `main-quebrada:<raia>` na caixa. Quando a main muda, eles voltam a ser conferidos.
-8. Fim: a branch fica verde num commit que contém o vermelho (`main_consertada`, aviso ; update-branch nas seguradas). Se o conserto mergeado não bastou, `conserto_insuficiente` e abre outro (até 2 tentativas).
-9. Prazo: mais de 4 h (`main_broken_max_s`) ou 2 consertos falhos geram o item `main-quebrada-prazo:<raia>` com aviso ; a raia não para.
+8. Fim: a branch fica verde num commit que contém o vermelho (`main_consertada`, aviso de conserto; update-branch nas seguradas). Se o conserto mergeado não bastou, `conserto_insuficiente` e abre outro (até 2 tentativas).
+9. Prazo: mais de 4 h (`main_broken_max_s`) ou 2 consertos falhos geram o item `main-quebrada-prazo:<raia>` com aviso; a raia não para.
 
 **Regras e números.**
 
@@ -525,9 +521,9 @@ A segunda reprovação da mesma issue (label `Reprovado homologação` já prese
 | Confirmação por tempo | 75 min | `main_broken_confirm_s` |
 | Prazo | 4 h | `main_broken_max_s` |
 
-> Exemplo: o CI da main `9f8e7d6` falha em `backend / testes`. O Maestro reexecuta; vermelho de novo. Às 10:15 confirma, avisa  e abre o conserto `main quebrada: backend / testes vermelho na main em 9f8e7d6`. O trem em CI é abortado; o PR do conserto passa à frente. Às 10:50 o conserto é mergeado e a main fica verde: aviso  e as seguradas voltam à conferência.
+> Exemplo: o CI da main `9f8e7d6` falha em `backend / testes`. O Maestro reexecuta; vermelho de novo. Às 10:15 confirma, avisa e abre o conserto `main quebrada: backend / testes vermelho na main em 9f8e7d6`. O trem em CI é abortado; o PR do conserto passa à frente. Às 10:50 o conserto é mergeado e a main fica verde: sai o aviso e as seguradas voltam à conferência.
 
-> QA vê: aviso  e  em `#resumo`; issue `urgent` com título `main quebrada: ...`; item `main-quebrada:<raia>` e `main-quebrada-prazo:<raia>` no ; `/status` mostra `main_quebrada`.
+> QA vê: aviso de quebra e de conserto em `#resumo`; issue `urgent` com título `main quebrada: ...`; item `main-quebrada:<raia>` e `main-quebrada-prazo:<raia>` no `precisa-de-voce`; `/status` mostra `main_quebrada`.
 
 *Fonte: main_quebrada.py, hold.py, delivery.py (broken_main), esteira.py:start_candidate*
 
@@ -539,12 +535,12 @@ A segunda reprovação da mesma issue (label `Reprovado homologação` já prese
 
 **Passo a passo.**
 
-1. `quebra.enter`: grava `deploy_quebrado:<raia>`, registra `deploy_quebrado` e avisa  em `#resumo`. Os suspeitos seguem em `deploy`.
+1. `quebra.enter`: grava `deploy_quebrado:<raia>`, registra `deploy_quebrado` e avisa em `#resumo`. Os suspeitos seguem em `deploy`.
 2. `clear_the_way`: aborta os trens e candidatas em andamento.
 3. Depois de 5 min (`deploy_broken_wait_s`), abre o conserto: título `deploy quebrado: <alvos> não fica saudável em <sha7>`, descrição `**Deploy quebrado:** <raia> <revisão>` com suspeitos, última revisão saudável e evidências do cluster. As evidências passam por `redact`, que troca e-mail, CPF, CNPJ, celular, JWT, tokens, URL com credencial, senha e "Failing row contains (...)" por `[omitido]`. O Maestro lê o cluster com uma ClusterRole só leitura (`esteira-maestro-diagnostico`).
 4. Cada suspeito ganha um comentário `Homologação — KEY`.
 5. O corpo do PR do conserto com a linha `Reverte: <KEY>` devolve cada citado como reprovado (`conserto_reverteu`).
-6. Fim: alvos saudáveis em revisão que contém a quebrada geram `deploy_consertado`, aviso , os suspeitos vão à validação e o conserto não iniciado é cancelado. Conserto mergeado que não bastou: `conserto_insuficiente`, abre outro (até 2).
+6. Fim: alvos saudáveis em revisão que contém a quebrada geram `deploy_consertado`, aviso de conserto, os suspeitos vão à validação e o conserto não iniciado é cancelado. Conserto mergeado que não bastou: `conserto_insuficiente`, abre outro (até 2).
 7. Prazo de 4 h (`deploy_broken_max_s`) ou tentativas esgotadas: `stop` (disjuntor), item na caixa com Retomar e Liberar, histórico `deploy_quebrado_parada`. Retomada por pessoa dá prazo novo e mais uma tentativa. Se o deploy volta sozinho, a raia parada pelo prazo é retomada sozinha; a pausa de pessoa continua.
 
 **Regras e números.**
@@ -555,7 +551,7 @@ A segunda reprovação da mesma issue (label `Reprovado homologação` já prese
 | Prazo | 4 h | `deploy_broken_max_s` |
 | Tentativas | 2 | `quebra.py` (`TENTATIVAS`) |
 
-> QA vê: aviso  / ; issue `deploy quebrado: ...` e comentário `Homologação — KEY` nos suspeitos; item `esteira-parada:<raia>` se o prazo estoura.
+> QA vê: aviso de quebra e de conserto; issue `deploy quebrado: ...` e comentário `Homologação — KEY` nos suspeitos; item `esteira-parada:<raia>` se o prazo estoura.
 
 *Fonte: quebra.py, quebra_texto.py, espera.py (advance_waiting), deploy.py*
 
@@ -610,7 +606,7 @@ Vigia da raia (`vigia_raia.py`): se há entrega esperando em Aguardando Homologa
 
 > Atenção: o disjuntor da raia é diferente do "disjuntor aberto" do `breaker` (2 falhas, 15 min), que pausa o despacho de validadores em todas as raias.
 
-> QA vê: item  `esteira-parada:<raia>` com botões Retomar e Liberar; aviso "⏸ Esteira ... pausada"; lembretes diários; `Esteira = parada`.
+> QA vê: item `esteira-parada:<raia>` com botões Retomar e Liberar; aviso "⏸ Esteira ... pausada"; lembretes diários; `Esteira = parada`.
 
 *Fonte: lane.py (stop, resume_item, release_item), vigia_raia.py, config.py (lane_stall_s, stop_remind_s, breaker_*)*
 
@@ -644,13 +640,13 @@ Vigia da raia (`vigia_raia.py`): se há entrega esperando em Aguardando Homologa
 | Mergear PR (trem, um por vez, revert, conserto) | só o Maestro (App `esteira-iplan`, token com `workflows`) |
 | Merge de PR de workflow sensível | só uma pessoa |
 | Pôr o App no bypass da regra da branch | só um administrador do repositório |
-| Retomar, Liberar, Reenfileirar, Ciente, decisões | pessoa, pelos botões da caixa  Precisa de você |
+| Retomar, Liberar, Reenfileirar, Ciente, decisões | pessoa, pelos botões da caixa Precisa de você |
 | Editar `Esteira`, `Risco` de decisão da esteira, escolher o validador | o Maestro (o campo `Esteira` é só dele) |
 | Escrever `Revisão 6.1`, `Validação 6.2`, `Classificação 6.2` | agentes (revisor e validador), nunca o executor na 6.2 |
 | Concluir `validação inconclusiva` (tipo de bloqueio) | só o Maestro |
 
 > Regra: o Maestro nunca mergeia sem a 6.1 aprovada para o SHA, sem CI verde (nem entrega sem nenhum check, nas raias com CI) e nunca mergeia na raia o que a conferência da entrega devolveria.
 
-> QA vê: quem fez o merge no GitHub (App `esteira-iplan`) e, no Discord, os botões da  Precisa de você.
+> QA vê: quem fez o merge no GitHub (App `esteira-iplan`) e, no Discord, os botões da Precisa de você.
 
 *Fonte: contrato §5.4 (quem mergeia), agents/protocolo.md §6, merge_pessoa.py, regra.py*
