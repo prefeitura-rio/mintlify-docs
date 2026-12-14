@@ -1,0 +1,129 @@
+---
+title: "O caminho de uma issue"
+description: "As colunas do It's a Plan, os campos tipados e as nove etapas de uma issue, do Backlog ao Done. Segue um caso real, a SISG-1181, minuto a minuto."
+noindex: true
+---
+
+> Uso restrito. Este capítulo descreve o funcionamento interno da esteira.
+
+Este capítulo mostra o caminho de uma issue do Backlog ao Done, primeiro em tese, depois com um caso real do SISGEN (SISG-1181) lido no It's a Plan em 10/12/2026.
+
+## As colunas e quem move a issue
+
+![Diagrama dos estados da issue: Backlog, Todo, In Progress, Aguardando Homologação, Homologação, Done, Blocked e Canceled](/images/esteira-iplan/estados.svg)
+
+*Figura 1. Estados da issue e quem a move de um estado para outro.*
+
+| Coluna | Significa | Quem move para cá |
+|---|---|---|
+| Backlog | fila de espera; issue de QA, Jira ou curador nasce aqui, sem delegado | quem cria; o Maestro a sobe |
+| Todo | pronta para ser delegada | Maestro (reabastecimento, devolução, retomada) |
+| In Progress | um executor trabalha | o executor, ao assumir |
+| Aguardando Homologação | entregue; o Maestro vai conferir e mergear | o executor, ao entregar |
+| Homologação | PR mergeado; deploy e validação 6.2 em curso | Maestro |
+| Done | aprovada em staging | Maestro |
+| Blocked | estacionada por `Bloqueio` ou `Parado` | Maestro |
+| Canceled | encerrada sem entrega | botão Cancelar, QA, curador |
+
+## As nove etapas
+
+1. **Entrada.** Demanda do Jira, relato de QA ou proposta do curador vira issue no Backlog da raia.
+2. **Reabastecimento.** O Maestro sobe issues elegíveis do Backlog para o Todo, respeitando prioridade, `blocks` e o disjuntor.
+3. **Delegação.** Para cada issue em Todo e cada executor livre, o Maestro escolhe por afinidade e delega. O dispatcher cria o Job.
+4. **Execução.** O executor implementa com testes, abre o PR, grava os campos da issue e comenta `Execução —` ao começar e `Entrega —` ao terminar.
+5. **Revisão 6.1.** O revisor aprova ou reprova o head do PR; o SHA revisado fica no campo da issue.
+6. **Conferência.** O Maestro confere se o PR está verde no head, sem conflito e com revisão aprovada no mesmo SHA. Se não, devolve antes do merge.
+7. **Trem de merge.** PRs prontos são combinados em um trem, testados juntos e mergeados na main.
+8. **Deploy.** A main publica; o Flux aplica no staging.
+9. **Validação 6.2.** O validador exercita a entrega em staging. Aprovada: Done. Reprovada: revert e a issue volta na frente da fila.
+
+## Os campos tipados da issue
+
+Toda a conversa entre agentes e Maestro passa por campos do It's a Plan, escritos só por quem tem papel para isso. A figura mostra a issue SISG-1181 com os campos preenchidos.
+
+![Campos da issue SISG-1181 e o comentário Entrega ao lado](/images/esteira-iplan/a-campos.jpg)
+
+*Figura 2. Campos tipados da SISG-1181 e o comentário Entrega.*
+
+- **Estado:** coluna atual (Aguardando Homologação).
+- **Delegado:** o executor responsável (Executor 2).
+- **Risco:** classificação que muda o rigor da revisão (aqui Alto).
+- **PR:** link do pull request.
+- **Revisão 6.1:** APROVADO.
+- **SHA revisado:** o commit exato que o revisor aprovou. Se o head mudar, a aprovação deixa de valer.
+- **Sessão do executor:** identifica a sessão do agente (permite retomar).
+- **Guarda:** identifica a guarda que conferiu a execução.
+- **Esteira:** fase interna do item, escrita só pelo Maestro (aqui CI da fila).
+- **Domínio:** a área do produto (pedidos), que limita execuções simultâneas na mesma área.
+
+## Um caso real: SISG-1181 devolvida antes do merge
+
+A issue "pedidos: Enviar ao fornecedor…" (PR 1276 no repositório `sisgen-v2`) foi entregue pelo Executor 9, devolvida pelo Maestro porque o CI estava vermelho e refeita pelo Executor 2, sem nenhuma pessoa no meio. Tudo abaixo foi lido na linha do tempo da issue.
+
+![Linha do tempo da SISG-1181 em 10/12/2026: uma devolução antes do merge](/images/esteira-iplan/linha-do-tempo.svg)
+
+*Figura 3. Linha do tempo da SISG-1181 em 10/12/2026, com a devolução antes do merge.*
+
+| Hora (10/12) | Quem | O que aconteceu |
+|---|---|---|
+| 03:15 | Executor 9 | pega a issue (In Progress) |
+| 05:51 | Executor 9 | entrega: PR 1276, Revisão 6.1 aprovada no SHA `cc9489c4`; vai para Aguardando Homologação |
+| 06:19 | Automação da esteira | comenta "Homologação — Devolvida antes do merge": o job `backend / integracao e cobertura` falhou (cobertura de `internal/demo` 98,6% contra mínimo de 98,7%). Move a issue para Todo e define Esteira = devolvida |
+| 06:19–06:27 | Automação | delega ao Executor 2 (a issue ficou 8 min em Todo) |
+| 06:27 | Executor 2 | pega, grava a sessão e comenta "Execução —" com a situação e a origem |
+| 07:45 | Executor 2 | corrige só com testes, integra a main (conflito de imports resolvido), nova Revisão 6.1 aprovada no SHA `1b335537` e novo "Entrega —": 49 de 49 checks verdes; cria a issue de acompanhamento SISG-1516 para dois achados Baixos |
+| 07:45 | Automação | Esteira = CI da fila; a issue volta a Aguardando Homologação |
+
+### As telas do caso
+
+![Linha do tempo da issue: eventos agrupados por coluna](/images/esteira-iplan/b-timeline.jpg)
+
+*Figura 4. Linha do tempo da issue no It's a Plan.*
+
+1. Grupo da coluna atual, com o tempo desde a última mudança.
+2. A automação define o campo Esteira como "CI da fila".
+3. O executor termina o trabalho.
+4. O executor move a issue de In Progress para Aguardando Homologação.
+5. O executor edita o comentário de entrega.
+6. O comentário "Entrega —" completo.
+
+![A automação devolve a issue antes do merge e a esteira delega ao Executor 2](/images/esteira-iplan/c-devolvida.jpg)
+
+*Figura 5. Devolução antes do merge e nova delegação.*
+
+1. Comentário "Homologação — Devolvida antes do merge", escrito pela automação da esteira.
+2. Motivo: o CI do PR não está verde no head e qual job falhou.
+3. Próximo passo exigido: ler o log, corrigir no mesmo PR e entregar de novo.
+4. Campo Esteira passa a "devolvida".
+5. A automação move a issue de Aguardando Homologação para Todo.
+6. A automação delega a issue ao Executor 2.
+7. O Executor 2 pega a issue.
+
+![O comentário Execução que o executor deixa ao começar uma retomada](/images/esteira-iplan/d-execucao.jpg)
+
+*Figura 6. Comentário Execução de uma retomada.*
+
+1. Título do comentário: "Execução —" e a issue.
+2. Quem executa: executor, sessão e guarda.
+3. Situação: retomada depois da devolução antes do merge.
+4. Origem: de onde a issue veio (Todo, Esteira devolvida).
+5. Branch e PR que serão reaproveitados.
+6. O executor move a issue de Todo para In Progress.
+
+![O comentário Entrega do Executor 9 na primeira entrega](/images/esteira-iplan/e-entrega.jpg)
+
+*Figura 7. Comentário Entrega da primeira execução.*
+
+1. PR, SHA do head e Revisão 6.1.
+2. Estado dos checks.
+3. O que mudou, em linguagem de produto.
+4. Critérios de aceite e os testes que os provam.
+5. Cenários da validação 6.2 com dados de demonstração.
+
+> QA vê: o padrão "Homologação — Devolvida antes do merge" seguido de uma nova "Execução —" e uma nova "Entrega —" é o caminho normal de uma correção. Não é incidente. Incidente é quando a mesma issue volta duas vezes (a segunda reprovação vira `Parado`) ou quando nenhuma execução nova aparece.
+
+## Ver também
+
+- [Fila e delegação](/esteira-iplan/fila-e-delegacao): as etapas 2 e 3 em detalhe
+- [Merge, trem, deploy e validação](/esteira-iplan/merge-trem-deploy-validacao): as etapas 6 a 9 em detalhe
+- [Contrato com o It's a Plan](/esteira-iplan/contrato-its-a-plan): os campos tipados

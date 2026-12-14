@@ -1,0 +1,60 @@
+---
+title: "Visão geral"
+description: "As peças da esteira (Maestro, executores, revisor, validador, integrador, QA, dispatcher e bot) e como conversam. Mostra onde as pessoas entram."
+noindex: true
+---
+
+> Uso restrito. Este capítulo descreve o funcionamento interno da esteira.
+
+A esteira é um conjunto de programas e agentes de IA que transforma uma issue do It's a Plan em código mergeado, implantado em staging e validado, com pessoas só nas decisões que a esteira não pode tomar sozinha. Ela atende vários produtos; o foco aqui é o Nota Carioca v2 (projeto `NOTA`) e o SISGEN v2 (projeto `SISG`).
+
+## Como o trabalho anda
+
+```text
+Jira --(esteira-jira, todo dia)--> It's a Plan (Backlog -> Todo)
+It's a Plan <-- claim -- esteira-dispatcher --> Job efêmero (gVisor): guarda -> opencode -> PR
+esteira-maestro: lê o It's a Plan e preenche os campos tipados; faz merge, deploy e validação
+esteira-bot: eventos do Maestro -> Discord (#esteira, #precisa-de-voce, #incidentes, #qa)
+```
+
+1. **Entrada.** O agente `esteira-jira` escolhe issues do Jira (`config/jira.json`) e cria no Backlog da raia. O Maestro reabastece a coluna Todo e delega a um executor livre.
+2. **Execução.** O dispatcher cria um Job `run-<id>` por execução. A guarda clona o repositório, retoma a sessão, roda o opencode com o modelo do papel e confere o contrato tipado na saída.
+3. **Entrega.** O executor abre o PR; um subagente revisor faz a Revisão 6.1; a issue vai para Aguardando Homologação.
+4. **Esteira.** O Maestro confere checks e revisão, faz o merge, acompanha o deploy de staging e aciona um validador (Validação 6.2). Aprovado, a issue vai a Done e o Jira recebe um comentário. Reprovado por regressão, há revert e devolução.
+5. **Pessoas.** Decidem por botões no Discord: a release de produção de cada produto, as decisões que os agentes pedem e a aplicação de Terraform fora de staging.
+
+## As peças
+
+![Diagrama da arquitetura da esteira: Jira, It's a Plan, Maestro, dispatcher, Jobs dos agentes e bot do Discord](/images/esteira-iplan/arquitetura.svg)
+
+*Figura 1. Peças da esteira e o caminho entre elas.*
+
+| Peça | Nome técnico | Função |
+|---|---|---|
+| Maestro | Python, sem modelo de linguagem | O regente. A cada 20 segundos lê o quadro e decide quem sobe do Backlog, quem recebe qual executor, qual PR entra no trem, quando mergear, quando implantar e validar. É determinístico: cada decisão é uma conta sobre a fotografia do quadro. |
+| Executores | `esteira-executor-1` a `24` | Agentes de IA que implementam a issue: clonam o repositório, escrevem testes e código, abrem o PR e entregam. Rodam um Job por execução, isolado. |
+| Revisor 6.1 | revisão antes do merge | Lê o PR contra a issue e o código da raia e aprova ou reprova, gravando o SHA revisado. |
+| Validador 6.2 | validação em staging | Depois do merge e do deploy, exercita o comportamento no staging com dados de demonstração. |
+| Integrador | conflitos | Resolve conflito de merge mecânico; se não for mecânico, devolve a issue ao pool de executores. |
+| QA contínuo | `esteira-qa` | Explora o staging em rodadas agendadas, investiga relatos e cria issues. Não aprova entregas. |
+| Curador e Entrada do Jira | `esteira-curador`, `esteira-jira` | O Jira alimenta o Backlog; o curador mantém a fila saudável e propõe adiar ou cancelar. |
+| Dispatcher e guarda | infraestrutura | O dispatcher recebe o run delegado e cria o Job; a guarda dentro do Job prepara o clone, roda o agente e confere o desfecho. |
+| Bot do Discord | `esteira-bot` | Mostra o estado e entrega botões e comandos às pessoas: pausar, drenar, responder decisão, relatar à QA. |
+
+> Regra: o It's a Plan é a fonte de verdade. O agente lê e grava lá, com a identidade dele. O Maestro também lê o quadro inteiro a cada ciclo; nada é decidido a partir de conversa.
+
+## Raia, produto e projeto
+
+Uma raia é uma iniciativa do It's a Plan ligada a um repositório e a um perfil de CI e deploy. Cada raia tem a própria fila, o próprio teto de executores e o próprio trem de merge, então uma raia parada não para as outras. Hoje são 53 raias (ver [Produtos, raias, contas e release](/esteira-iplan/produtos-raias-release)). Duas importam aqui: Nota Carioca v2 (projeto `NOTA`) e SISGEN v2 (projeto `SISG`).
+
+## Onde as pessoas entram
+
+- **Decisão humana.** Quando o executor não pode decidir (jurídico, tributário, acesso, custo), ele bloqueia a issue com uma pergunta e opções. A resposta chega pelo Discord e destrava a issue.
+- **Relatos de QA.** A pessoa de QA relata com `/qa` ou no canal `qa`; o agente investiga e cria as issues no Backlog.
+- **Operação.** Pausar a fila, drenar, reabrir o disjuntor, olhar a saúde das raias. Comandos do bot em [O bot do Discord](/esteira-iplan/bot-do-discord).
+
+## Ver também
+
+- [O caminho de uma issue](/esteira-iplan/caminho-de-uma-issue): colunas, campos e um caso real
+- [Fila e delegação](/esteira-iplan/fila-e-delegacao): como a issue chega ao executor
+- [Glossário e limites](/esteira-iplan/glossario-e-limites): termos usados
