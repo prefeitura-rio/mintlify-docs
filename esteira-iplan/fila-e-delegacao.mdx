@@ -1,0 +1,734 @@
+---
+title: "Fila e delegação"
+description: "Como uma issue sai do Backlog, chega ao Todo, é entregue a um executor e é retomada ou estacionada. Cobre as pausas, a drenagem e o disjuntor."
+noindex: true
+---
+
+> Uso restrito. Este capítulo descreve o funcionamento interno da esteira. Nomes de variáveis de ambiente aparecem; valores de segredos nunca.
+
+Esta parte descreve, com os números do código, como uma issue sai do Backlog, chega à Todo, é entregue a um executor, é retomada quando a execução morre, é estacionada quando bloqueia e como as pausas, a drenagem e o disjuntor seguram tudo isso. A fonte é o Maestro (pacote `maestro/`), conferido contra `docs/contrato.md` (§5.2, §5.3 e §5.6) e `config/raias.json`. Onde os dois divergem, há um `> Atenção:`.
+
+> Regra: o Maestro é determinístico e não usa modelo de linguagem. Cada decisão abaixo é uma conta sobre a fotografia do quadro tirada no começo do tick. Nenhum comentário de agente é interpretado, salvo a `Pergunta` dos relatos.
+
+## Visão geral: o tick e a ordem da fila
+
+**Para que serve.** O tick é o ciclo que o Maestro repete a cada 20 segundos (`MAESTRO_INTERVAL_S`; o webhook do It's a Plan acorda um tick extra, com no mínimo 3 s entre dois). A etapa `fila` é a que move issues entre Backlog, Todo, In Progress e Blocked.
+
+**Quando acontece.** Em todo tick, nesta ordem de etapas: `config`, `reemissao`, `board`, `execucoes`, `fora-da-raia`, `fila`, `qa-sob-demanda`, `clones`, `esteira:<raia>` (uma por raia), `itsaplan-versao`, `vigias`, `continuacao`, `jira`, `resumos`, `controles`. Cada etapa é isolada: erro numa não derruba as outras, e a mesma etapa com erro em 3 ticks seguidos abre o item `maestro-erro:<etapa>` na caixa "Precisa de você".
+
+**Passo a passo (dentro da etapa `fila`, na ordem do código).**
+
+```text
+ 1. expira suspensões vencidas de executores
+ 2. housekeeping de CADA raia (roda mesmo com a fila pausada):
+      reconciliar estacionamento -> acompanhar -> marcar delegadas ->
+      respeitar mão humana -> estacionar -> devolver do integrador
+ 3. varre itens de bloqueio vencidos; decisões; "já resolvidas"; cards encerrados
+ 4. raias com a FILA PAUSADA saem daqui em diante
+ 5. SE disjuntor aberto OU drenagem ativa: pula o passo 6 inteiro
+ 6.   retomar mortas -> consertar deploy quebrado -> consertar main quebrada
+      -> integrar conflitos (integradores) -> delegar (executores)
+ 7. SE disjuntor fechado: reabastecer Backlog -> Todo   (a drenagem NÃO barra)
+ 8. triagem dos bloqueios de cada raia (com a fila pausada só abre/atualiza itens)
+ 9. esperas por domínio (só raias com dominioMax)
+```
+
+> Regra: a fila de uma raia pausada ainda estaciona bloqueadas, respeita mãos humanas e abre itens na caixa. Ela só não delega, não retoma, não reabastece nem devolve bloqueio passageiro à fila.
+
+> QA vê: o resultado de cada passo aparece como movimento da issue no It's a Plan (coluna, delegate, labels), comentários `Retomada — KEY`, `Parado — KEY`, o card da issue no fórum `esteira` do Discord (tags por fase) e os itens do canal `precisa-de-voce`. O estado geral está em `/status` no Discord.
+
+*Fonte: maestro/tick.py:97-145, maestro/fila.py:383-416, docs/contrato.md §5.2.*
+
+## Raia da issue (partição do quadro)
+
+**Para que serve.** Decide a que raia uma issue pertence, porque todos os tetos e filas são por raia. A raia é a iniciativa da issue no It's a Plan, casada pelo nome da raia (`nome` em `raias.json`) sem diferenciar maiúsculas e sem espaços nas pontas.
+
+**Quando acontece.** No começo de cada tick, com uma chamada de board por projeto (`DEV`, `OPS`, `NOTA`, `SISG`...), repartida pelas raias do projeto.
+
+**Passo a passo.**
+1. Lê o board de cada projeto das raias ativas. Se qualquer board falhar, nenhuma raia entra no tick (tudo ou nada); o erro vai ao `/health` como `board:<projetos>`.
+2. Issue com label `Relato`, ou numa iniciativa do mecanismo (`QA contínuo`, `Curadoria`, `Releases`), fica fora das raias, sem alerta. Também fica fora a de iniciativa de raia inativa.
+3. Issue sem iniciativa de raia é "sem raia": nunca é delegada, reabastecida, mergeada nem validada.
+4. A guarda "fora da raia" (antes da fila) tira da raia o incidente da sentinela e a issue de uma pessoa que um agente pôs na raia.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Iniciativas do mecanismo | `QA contínuo`, `Curadoria`, `Releases` | model.py:24 |
+| Issue sem raia na Todo vira item na caixa | após 10 min (`no_lane_s`) | config.py:399 |
+| Issue sem raia fora da Todo entra no item único | após 24 h (`no_lane_backlog_s`) | config.py:400 |
+
+> Exemplo: uma issue do `NOTA` com a iniciativa `Nota Carioca v2` pertence à raia `nota-carioca-v2`. Se uma pessoa tira a iniciativa para a esteira não pegá-la, a issue passa a "sem raia" e ninguém a delega.
+
+> QA vê: no It's a Plan, campo Iniciativa da issue. Issue sem raia parada na Todo por mais de 10 min aparece em `precisa-de-voce`.
+
+*Fonte: maestro/partition.py:23-95, maestro/model.py:24, maestro/vigias_globais.py:135-170, maestro/fora_da_raia.py.*
+
+## Elegibilidade Backlog para Todo (reabastecimento)
+
+**Para que serve.** Mantém a Todo de cada raia alimentada, subindo issues do Backlog só quando há executor livre para elas. Evita que a Todo encha de issues que ninguém vai pegar.
+
+**Quando acontece.** A cada tick, depois da delegação, com o disjuntor fechado e a fila da raia não pausada. A drenagem não impede o reabastecimento (só a delegação).
+
+**Passo a passo.**
+1. Conta os executores livres do pool inteiro (`free`, abaixo) e subtrai os que já "têm trabalho esperando": para cada raia, as issues da Todo sem delegate a executor, sem Bloqueio/Parado, que não esperam um integrador nem o domínio; nas raias com teto, no máximo o que o `executoresMax` ainda deixa. O resultado é o `budget`. Com `budget <= 0`, nada sobe.
+2. Por raia, só há candidatas se a Todo dela não tem nenhuma issue "ativa". Não contam como ativa: a parada (Bloqueio/Parado), a barrada pelo domínio, o trabalho de integrador (delegada a um ou esperando um) e a órfã (delegada sem execução há mais de 10 min).
+3. Candidata do Backlog = sem delegate e sem nenhuma das labels `Bloqueio`, `Parado`, `Gate`, `Adiar`.
+4. Retira as raias no teto de `executoresMax` e as candidatas cujo domínio já está no `dominioMax`.
+5. Repete até subir `budget` issues: escolhe a melhor por (prioridade, raia com menos issues nas mãos de executores, número da issue, chave), pula a que tem bloqueadora aberta (link `blocks` de entrada), move para a Todo, soma 1 na contagem da raia e do domínio e refaz os filtros do passo 4.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Ordem de prioridade | `urgent` 0, `high` 1, `medium` 2, `low` 3, sem prioridade 4 (menor número vem antes) | rules.py:12 |
+| Labels que impedem subir | `Bloqueio`, `Parado`, `Gate`, `Adiar` | fila.py:27, model.py:13 |
+| Teto de issues por tick | executores livres menos os que já têm issue esperando | delegar.py:100-143 |
+| Órfã deixa de segurar a raia | delegada sem execução há mais de 10 min (`orphan_s`) | fila.py:359, config.py:397 |
+
+> Atenção: o contrato (§5.2) diz que elegível é a issue sem bloqueadora "`blocks` ou `Depende de`". O código do reabastecimento só olha os links `blocks` (`Issue.open_blockers`); o campo `Depende de` é lido apenas na triagem de bloqueios. Uma issue do Backlog cujo único impedimento é um texto em `Depende de` pode subir.
+
+> Exemplo: quatro executores livres no pool; a `nota-carioca-v2` tem 3 issues nas mãos de executores (teto 4) e a Todo vazia; a `sisgen-v2` tem 2 (teto 6) e a Todo vazia. O orçamento é 4. Entre as candidatas `high` das duas raias, a da `sisgen-v2` sobe primeiro (2 nas mãos contra 3). Depois dela a contagem é 3 contra 3, e o desempate é o número da issue. Quando a `nota-carioca-v2` chega a 4, o filtro do teto a tira do restante do tick.
+
+> QA vê: no It's a Plan, a issue muda de Backlog para Todo sem comentário. A única marca é a linha de histórico `replenished` (não é exibida ao QA) e o log do Maestro `KEY: Backlog -> Todo (reabastecimento)`. No `/status`, a raia mostra `fila elegível N (mín. M)` quando tem QA sob demanda.
+
+*Fonte: maestro/delegar.py:100-143, maestro/fila.py:346-366, maestro/rules.py:12, maestro/model.py:257-261.*
+
+## Elegibilidade Todo para In Progress (delegação)
+
+**Para que serve.** Entrega cada issue da Todo a um executor livre do pool comum, respeitando teto por raia, limite por domínio, afinidade e prioridade. É o ponto em que a issue passa a ter delegate e o executor começa a trabalhar.
+
+**Quando acontece.** Todo tick, com a fila da raia não pausada, sem disjuntor aberto e sem drenagem. Existe antes uma passada para consertos e integrações (seções abaixo).
+
+**Passo a passo.**
+1. Monta a lista de executores livres. Sem nenhum livre, encerra.
+2. Para cada raia ativa, as candidatas: issue na Todo, sem delegate a executor nem a integrador, sem Bloqueio/Parado, sem a marca `manual` (posta por `/desdelegar`), que não espera um integrador, e que está na Todo há pelo menos 60 s (`grace_s`, contado de `statusSince`).
+3. Retira as candidatas das raias no teto de `executoresMax` (uma linha de log por raia e tick: `<raia>: limite de N executores atingido`) e as barradas pelo domínio.
+4. Para cada candidata calcula o executor preferido (afinidade, abaixo).
+5. Enquanto houver candidata e executor livre: escolhe a melhor pela ordem abaixo, escolhe o executor, delega, soma 1 na contagem da raia e do domínio e refaz o filtro do passo 3 (uma delegação pode encher uma raia ou um domínio).
+6. Ao delegar, o Maestro troca o delegate da issue, grava `last_executor`, tira a label `Precisa de executor` (se houver), abre o card `delegada` ("Delegada a &lt;executor>"), e comenta no Jira vinculado, uma vez: `Esteira IPLAN: KEY foi delegada a <executor> e a implementação começou.`
+
+**Regras e números (ordem de escolha da candidata).**
+
+| Ordem | Critério | Detalhe | Onde |
+|---|---|---|---|
+| 1 | Prioridade | `urgent` antes de `high`, `medium`, `low`, sem prioridade por último | delegar.py:75 |
+| 2 | Label `Reprovado homologação` | quem tem a label vem antes | delegar.py:75 |
+| 3 | Raia com menos issues nas mãos de executores | a contagem sobe a cada delegação do tick | delegar.py:76 |
+| 4 | Menor número da issue | o número é único no projeto; entre projetos a chave desempata | delegar.py:76 |
+
+> Atenção: a prioridade vem antes de `Reprovado homologação`. Uma issue `low` reprovada na homologação não passa à frente de uma `medium` comum. O texto do contrato (§5.2) lista os critérios na mesma ordem, mas é fácil ler "reprovado primeiro" como regra absoluta.
+
+> Exemplo: dois executores livres (`esteira-executor-3` e `esteira-executor-7`). Candidatas: SISG-90 (urgent, `Reprovado homologação`, mas a `sisgen-v2` está com 6 de 6 e é retirada com a linha `sisgen-v2: limite de 6 executores atingido`), NOTA-812 (high) e NOTA-815 (medium). NOTA-812 é a primeira escolhida; NOTA-815 vem depois.
+
+> QA vê: na issue, o campo Delegate muda e o card em `esteira` ganha a fase `delegada` ("Delegada a esteira-executor-3"); quando a execução nasce, a fase passa a `em execução` com a etapa "&lt;executor> começou a executar". No Jira, o comentário de início.
+
+*Fonte: maestro/delegar.py:56-97, maestro/fila.py:261-275, 306-323, 55-77, maestro/config.py:370.*
+
+## Escolha do executor (afinidade e desempate)
+
+**Para que serve.** Quando uma issue volta à fila (devolvida, bloqueio resolvido, retomada), o executor que já trabalhou nela tem preferência, porque pode retomar a sessão do agente.
+
+**Quando acontece.** Em cada rodada de delegação, para cada candidata.
+
+**Passo a passo.**
+1. O executor preferido da issue é o autor da atividade `agent_started` mais recente no feed dela (até 50 entradas, em cache de 5 min) que seja um executor do pool. Vale o feed, não o registro `last_executor`.
+2. Se o preferido está livre: a issue vai a ele, com o log `(mesmo executor: retoma a sessão)`.
+3. Se o preferido está ocupado mas elegível (online, sem pausa, sem suspensão) e a issue está na Todo há menos de 5 min (`prefer_wait_s`, contado desde que entrou na Todo): a issue espera e o log diz `KEY: aguardando <executor>, que já trabalhou nela`. Essa issue não é delegada neste tick e as seguintes seguem.
+4. Caso contrário (sem preferido, preferido pausado, suspenso ou offline, ou passados os 5 min): escolhe, entre os livres, o primeiro que não seja o preferido de outra candidata ainda viável; se todos forem, o primeiro livre. A ordem dos livres é alfabética pelo nome (`esteira-executor-1`, `esteira-executor-10`, `esteira-executor-11` ..., `esteira-executor-2`).
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Espera pelo executor anterior | 5 min desde a entrada na Todo (`prefer_wait_s`, era 20 min até 27/11/2026) | config.py:377 |
+| Cache do feed `agent_started` | 5 min | fila.py:253 |
+| Janela mínima na Todo antes de qualquer delegação | 60 s (`grace_s`) | config.py:370 |
+
+> Atenção: a janela de 5 min corre desde a entrada na Todo, não desde os 60 s de carência. A issue pode esperar, no máximo, cerca de 4 min depois de ficar elegível.
+
+> Exemplo: NOTA-820 voltou à Todo às 14:00. O último executor dela, `esteira-executor-5`, está ocupado com outra issue e online. Às 14:03 o log diz `NOTA-820: aguardando esteira-executor-5, que já trabalhou nela`. Às 14:05, sem que ele tenha ficado livre, ela vai ao primeiro livre com o log `NOTA-820 -> esteira-executor-9 (sem esperar esteira-executor-5)`.
+
+> QA vê: no feed da issue, o executor que aparece nos comentários de `Plano`, `Execução` e `Retomada` costuma ser o mesmo após uma devolução. A espera em si só aparece no log do Maestro.
+
+*Fonte: maestro/delegar.py:70-97, maestro/fila.py:252-259, maestro/execstate.py:25-37.*
+
+## Pool de executores: quem está livre
+
+**Para que serve.** Define o conjunto de agentes que podem receber trabalho e o que é "livre". Executores, integradores e validadores são pools comuns a todas as raias.
+
+**Quando acontece.** Calculado de novo a cada tick, a partir dos agentes e dos runs pendentes do It's a Plan.
+
+**Passo a passo.** Um executor é livre quando todas as condições abaixo são verdadeiras:
+1. Está online: o dispatcher fez claim/poll há no máximo 180 s (`lastSeenAt`).
+2. Não está pausado (`/executores`, botão Pausar).
+3. Não está suspenso (seção "Suspender executor").
+4. Não tem run pendente em issue alguma.
+5. Não tem issue sua em In Progress, sem Bloqueio/Parado, atualizada nos últimos 90 min, em qualquer raia.
+6. Não tem issue delegada a ele ainda parada na Todo, em qualquer raia.
+7. Não foi acionado neste mesmo tick (o run pendente ainda não aparece).
+8. Não está em `MAESTRO_DISABLED_AGENTS`.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Online | `lastSeenAt` há até 180 s (`online_s`) | config.py:371 |
+| Janela de "tem trabalho" em In Progress | 90 min (`active_s`) | config.py:372 |
+| Run pendente zumbi (não ocupa agente nem issue) | mais de 9 h (`zombie_run_s`) | config.py:392 |
+| Tamanho dos pools | executores 1 a 24, integradores 1 a 6, validadores 1 a 24 | contrato §3.2 |
+| Agentes fora do rodízio | `MAESTRO_DISABLED_AGENTS` (vazio no repositório) | deploy/maestro.yaml |
+| Integrador | mesmas regras de livre, num pool à parte | execstate.py:61 |
+
+> Atenção: o contrato (§3.1) registra que, desde 09/12/2026, 14 dos 24 executores estão pausados no Maestro (PRAIA-206), restando 10 ativos. Isso é estado em execução (pausa pelo botão em `/executores`), não está no repositório e pode ter mudado. Não está claro quantos estão pausados hoje; o `/executores` mostra.
+
+> Exemplo: `esteira-executor-4` está online, mas tem a NOTA-700 em In Progress atualizada há 40 min: não é livre. Se a NOTA-700 ficasse 95 min sem atualização, ele voltaria a ser livre para o pool, e a issue entraria em retomada (seção seguinte, que usa 30 min).
+
+> QA vê: `/executores` no Discord lista cada agente com "online" ou "offline", "pausado", "suspenso até HH:MM" e "ocupado em KEY" ou "livre". O `/status` repete o resumo.
+
+*Fonte: maestro/execstate.py, maestro/board.py:48-110, maestro/config.py:370-373, docs/contrato.md §3.2, §5.2, §5.6.*
+
+## Teto por raia: executoresMax
+
+**Para que serve.** Limita quantas issues de uma raia ficam nas mãos de executores ao mesmo tempo, para uma raia não ocupar o pool inteiro e para controlar custo.
+
+**Quando acontece.** A cada passo da delegação e do reabastecimento.
+
+**Passo a passo.**
+1. Conta, por raia, as issues "nas mãos de executores": In Progress delegada a executor (sem Bloqueio/Parado), mais Todo já delegada a executor, mais qualquer issue aberta com run pendente de executor.
+2. Se contagem >= `executoresMax`, a raia não recebe delegação nem sobe issue do Backlog.
+3. A contagem sobe a cada delegação e a cada issue reabastecida no mesmo tick.
+4. Integrador não conta e não é segurado pelo teto. A issue que cai de integrador para executor volta a contar.
+5. Conserto de deploy quebrado e de main quebrada vão fora do teto.
+6. A delegação manual (`/delegar`) não passa por esse filtro.
+
+**Regras e números.**
+
+| Raia | executoresMax | dominioMax | Onde |
+|---|---|---|---|
+| `nota-carioca-v2` | 4 | 3 | config/raias.json |
+| `sisgen-v2` | 6 | 3 | config/raias.json |
+| as outras 51 raias | sem campo (sem teto) | sem campo | config/raias.json |
+
+Valor que não seja inteiro >= 1 impede o Maestro de subir (falha fechada).
+
+> Exemplo: a `nota-carioca-v2` com 4 issues nas mãos de executores tem a Todo cheia e executores livres no pool: as issues esperam na Todo, e o log mostra `nota-carioca-v2: limite de 4 executores atingido` uma vez por tick.
+
+> QA vê: `/status` mostra `executores N/M` por raia (por exemplo `executores 4/4`) e o JSON do `/status` traz `executores: {em_andamento, max}`.
+
+*Fonte: maestro/execstate.py:66-80, maestro/delegar.py:23-39, maestro/config.py:166-196, docs/contrato.md §3.1.*
+
+## Limite por domínio: dominioMax
+
+**Para que serve.** Limita quantas issues do mesmo domínio (a especificação de paridade que a issue toca) ficam em andamento ao mesmo tempo, porque os PRs de um domínio conflitam entre si.
+
+**Quando acontece.** Na delegação, no reabastecimento e, no fim da fila, para registrar as esperas. Só vale em raia com `dominioMax` e num projeto que tenha o campo `Domínio` (hoje `NOTA` e `SISG`).
+
+**Passo a passo.**
+1. "Em andamento" = In Progress (sem Bloqueio/Parado), Todo delegada a executor ou integrador ou com run pendente, Todo devolvida por conflito (marca de integração), Todo com o campo `PR` preenchido, Aguardando Homologação, e itens da esteira antes do merge (`na_fila`, `pronta`, `trem`, `merging`).
+2. O domínio "está cheio" quando já tem `dominioMax` issues em andamento e a issue candidata não é uma delas.
+3. A issue barrada fica na Todo; a delegação passa à próxima. No reabastecimento, só sobe do Backlog quem tem folga.
+4. Issue sem `Domínio`, ou com `transversal`, não conta e não é barrada (aviso único no log por issue).
+5. No fim da fila, cada issue barrada na Todo vira uma "espera" de causa `dominio`: card com a fase `aguardando_dominio`, e uma linha `wait` no histórico quando acaba.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Limite (`dominioMax`) | 3 na `nota-carioca-v2` e na `sisgen-v2` (era 2 na `sisgen-v2` até 03/12/2026) | raias.json, contrato §3.1 |
+| Domínio especial | `transversal` (fora do limite) | dominio.py:39 |
+| KEYs citadas no texto da espera | até 6, depois "e mais N" | dominio.py:42 |
+| Fase do card | `aguardando_dominio` | dominio.py:41 |
+
+> Atenção: a issue que já conta (devolvida antes do merge, com o PR aberto, ou com a marca de integração) nunca é barrada, porque delegá-la não muda a contagem. Pode parecer que o domínio "furou" o limite: a contagem fica em 3 de 3 e a devolvida passa.
+
+> Exemplo: o domínio `retencao-tomador` tem NOTA-490, NOTA-493 e NOTA-497 em andamento. A NOTA-501, do mesmo domínio, fica na Todo; o card dela mostra "Na Todo, aguardando o domínio retencao-tomador (3 de 3 em andamento: NOTA-490, NOTA-493, NOTA-497)". Quando a NOTA-490 é mergeada, a etapa do card vira "Domínio retencao-tomador com folga: a issue espera um executor livre" e uma linha `wait` com `causa=dominio` e a duração vai ao histórico.
+
+> QA vê: no `/status` da raia, "domínios no limite: &lt;domínio> (3/3)" e "esperando o domínio: NOTA-501 (retencao-tomador)"; no card do fórum `esteira`, a fase `aguardando_dominio`; no JSON, `dominios: {max, em_andamento, aguardando[...]}`.
+
+*Fonte: maestro/dominio.py:1-257, maestro/delegar.py:42-53, docs/contrato.md §3.1.*
+
+## Integração de conflito (integradores)
+
+**Para que serve.** A entrega devolvida antes do merge por conflito com a branch da raia vai primeiro a um integrador, papel mais rápido e barato, que junta as duas mudanças e entrega de novo. Só se o conflito não for mecânico a issue volta a um executor.
+
+**Quando acontece.** Na devolução por conflito (a issue ganha a marca `integracao` no registro da fila) e a cada tick enquanto ela estiver na Todo.
+
+**Passo a passo.**
+1. A devolução por conflito grava a marca na mesma transação do histórico `returned_pre`.
+2. Antes da delegação aos executores, `delegate_integrations` entrega a issue marcada a um integrador livre. Candidata: na Todo há 60 s ou mais, sem Bloqueio/Parado, sem a label `Precisa de executor`, com a marca ainda dos integradores. Ordem: prioridade, `Reprovado homologação`, a que está há mais tempo na coluna, menor número. Sem afinidade, fora do `executoresMax` e fora do `dominioMax`.
+3. Sem integrador livre, a issue espera na Todo até 10 min (`MAESTRO_INTEGRACAO_ESPERA_S`); nenhum executor a pega nesse tempo. Passado o prazo, vai a um executor com afinidade. Se nenhum integrador pode ficar livre (nenhum online, ou todos pausados, suspensos ou fora do rodízio), vai a um executor na hora.
+4. O integrador que acha o conflito não mecânico põe a label `Precisa de executor` e publica `Integração — KEY`. Com a execução dele terminada, o Maestro devolve a issue à Todo sem delegate (histórico `integration_handover`, card "Devolvida aos executores"); a delegação seguinte tira a label no mesmo PATCH.
+5. Se a execução do integrador morre sem desfecho (retomada), a marca passa aos executores, menos quando a falha foi de orçamento.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Espera por integrador | 10 min (`MAESTRO_INTEGRACAO_ESPERA_S`) | config.py:379 |
+| Integradores | `esteira-integrador-1..6` | contrato §3.2 |
+| Timeout do papel | 120 min | config/papeis.json |
+
+> Exemplo: o PR da NOTA-640 conflita com a branch. A issue volta à Todo às 10:00 com a marca. Às 10:00:20 há integrador livre: `NOTA-640 -> esteira-integrador-2 (integração do conflito com a main)`, card "Delegada ao integrador esteira-integrador-2: integrar a main no PR e resolver o conflito". Se nenhum estivesse livre, às 10:10 ela iria a um executor.
+
+> QA vê: card com a fase "Delegada ao integrador"; label `Precisa de executor` na issue quando o conflito não é mecânico; comentário `Integração — KEY`.
+
+*Fonte: maestro/integracao.py, maestro/fila.py:166-185, 277-304, 325-335, docs/contrato.md §5.2.*
+
+## Conserto de deploy quebrado e de main quebrada
+
+**Para que serve.** Nas raias com trem de merge, o conserto de um deploy de staging quebrado ou de uma main vermelha fura a fila: vai ao primeiro integrador ou executor livre, sem esperar a Todo e sem teto.
+
+**Quando acontece.** Antes das integrações e da delegação comum, a cada tick, quando a raia está em modo de deploy quebrado ou de main quebrada.
+
+**Passo a passo.**
+1. Localiza a issue de conserto da raia, na Todo, sem delegate, sem Bloqueio/Parado e sem a marca `manual`.
+2. Escolhe um integrador livre; sem nenhum (ou com a label `Precisa de executor`), um executor livre. Não aplica `executoresMax` nem `dominioMax` (a issue é `transversal`).
+3. Sem nenhum livre, loga `KEY: conserto do deploy quebrado esperando um integrador ou executor livre` e tenta no tick seguinte. Não espera os 60 s da Todo.
+
+> Exemplo: o deploy da `nota-carioca-v2` quebra e o Maestro abre a issue de conserto. Mesmo com o teto 4/4, ela vai a `esteira-integrador-1`, com o card "Delegada ao integrador esteira-integrador-1: consertar o deploy de staging quebrado".
+
+> QA vê: no `/status`, a raia mostra "deploy quebrado há N min em &lt;sha7>, conserto &lt;KEY>" ou "main quebrada ... conserto ainda não aberto".
+
+*Fonte: maestro/quebra.py:323-358, maestro/main_quebrada.py, maestro/fila.py:402-406.*
+
+## Reexecução e retomada de execução morta
+
+**Para que serve.** Se a execução de um executor morre, a issue não pode ficar presa: o Maestro a devolve à Todo para outro executor retomar pelos registros (Plano, Execução, Entrega, branch e PR), até um limite, e depois pede análise humana.
+
+**Quando acontece.** A cada tick, para issues em In Progress ou Todo delegadas a executor ou integrador, sem Bloqueio/Parado e sem run pendente do agente nelas.
+
+**Passo a passo.**
+1. Mede a ociosidade: tempo desde a última atualização da issue (`updatedAt`).
+2. Procura um fim com falha: a execução mais nova do executor na issue terminou `failed` ou `canceled` depois de a issue chegar à coluna atual, pelo histórico de execuções (relido a cada 2 min) ou, sem ele, um Job com erro no cluster (cache de 30 s). Só olha depois de 60 s de ociosidade, ou imediatamente se o webhook `agent_run.finished` já avisou o fim.
+3. Ignora o fim que ainda está assentando (menos de 60 s desde o término, sem aviso do webhook) e o que já foi tratado (`failed_ref`).
+4. Sem falha detectada: só age se a issue está em In Progress e ociosa há 30 min ou mais (`dead_s`). Na Todo sem falha, não há retomada por aqui (a órfã é tratada pelo vigia de órfãs).
+5. Se já houve 3 retomadas (`max_requeues`) e a causa não é orçamento, vai a "retomadas esgotadas" (abaixo). Senão: soma 1 à contagem (não soma quando a falha foi de orçamento esgotado), comenta, devolve à Todo sem delegate, grava o card e o histórico `requeued`.
+6. O comentário é `Retomada — KEY`: "Execução interrompida: a execução de &lt;executor> falhou (&lt;motivo>) [ou: a issue estava em In Progress sem execução ativa de &lt;executor> e sem atualização há N min]. Devolvida à fila (retomada automática n/3); o próximo executor retoma pelos registros (Execução, Plano, Entrega, branch e PR)."
+7. Se o morto era um integrador (e a falha não foi de orçamento), a integração passa aos executores.
+
+**Retomadas esgotadas.** Na 4ª interrupção a issue não é devolvida: ganha a label `Parado`, o comentário `Parado — KEY` ("Retomadas automáticas esgotadas (3/3): a execução foi interrompida de novo sem chegar a Done, Parado ou Bloqueio. Precisa de análise humana antes de voltar à fila.") e o item `parado:KEY` na caixa, "KEY parada: retomadas esgotadas", com os botões Reenfileirar, Responder, Manter e Cancelar issue. Depois a issue é estacionada (seção seguinte).
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Retomadas automáticas | até 3 (`max_requeues`); a 4ª vira `Parado` | config.py:374 |
+| Ociosidade para dar a execução por morta (In Progress) | 30 min (`dead_s`) | config.py:373 |
+| Assentamento antes de tratar uma falha | 60 s (`SETTLE_S`) | ended.py:16 |
+| Cache do histórico de execuções | 2 min | ended.py:17 |
+| Falha de orçamento (`exit 10:`) | volta à fila sem gastar retomada e nunca vira `Parado` | fila.py:31, 209-213 |
+| Marca de "fim avisado pelo webhook" | vale 1 h | execucoes.py:15 |
+| Entrega repetida do mesmo run | contada uma vez em 24 h | execucoes.py:16 |
+| Zera a contagem | desbloqueio (pessoa ou triagem) | triage.py:71 |
+
+> Atenção: o contrato (§5.2) diz "sem atualização há 30 min" para a execução que sumiu, e "retomada em 1 min" quando a execução falhou. O código confere, mas o relógio da ociosidade é o `updatedAt` da issue, não o fim do run: uma issue que recebeu um comentário recente do executor demora mais para ser dada como morta.
+
+> Exemplo: NOTA-700, delegada a `esteira-executor-9`, em In Progress, sem run pendente, última atualização há 40 min. A execução mais nova do executor terminou `failed` com `RESULTADO ... exit=5`. O Maestro comenta "Execução interrompida: a execução de esteira-executor-9 falhou (exit 5: ...). Devolvida à fila (retomada automática 1/3)...", move a issue para a Todo sem delegate e o card mostra "Execução de esteira-executor-9 falhou; devolvida à fila (1/3)". Se a mesma issue morrer outras 3 vezes, na 4ª recebe `Parado`.
+
+> QA vê: comentários `Retomada — KEY` e `Parado — KEY` na issue; contagem "n/3" no texto e no card; item em `precisa-de-voce`; sem esse comentário a contagem não é visível.
+
+*Fonte: maestro/fila.py:188-249, maestro/ended.py, maestro/execucoes.py, maestro/triage.py:61-81, docs/contrato.md §5.2.*
+
+## Órfã e execução zumbi (vigias da fila)
+
+**Para que serve.** Cobrem as duas lacunas que a retomada não vê: a issue delegada na Todo que nunca recebeu uma execução (órfã) e um run pendente que ficou preso (zumbi).
+
+**Quando acontece.** Na etapa `vigias`, a cada tick, só com todos os boards carregados.
+
+**Passo a passo (órfã).**
+1. Issue na Todo, delegada a executor ou integrador, sem run pendente do agente, com `updatedAt` mais velho que 10 min: abre o item `orfa:KEY` ("KEY delegada sem execução") com Reenfileirar e Ciente.
+2. Passados 20 min (`MAESTRO_ORFA_REENFILEIRA_S`), a issue é reenfileirada sozinha (como o botão Reenfileirar, por `maestro (órfã)`), até 2 vezes por issue; a contagem recomeça 24 h depois da última.
+3. Depois das 2 vezes, só o item na caixa permanece para uma pessoa conferir o dispatcher.
+
+**Passo a passo (zumbi).** Run pendente há mais de 9 h (`zombie_run_s`) deixa de contar como ocupando agente ou issue (libera a delegação e a retomada) e vira o item `run-zumbi:<id>` até sumir.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Órfã vira item | 10 min (`orphan_s`) | config.py:397 |
+| Órfã reenfileirada sozinha | 20 min, até 2 vezes por issue | vigias_globais.py:62-64, config.py:398 |
+| Issue presa em In Progress vira item | mais de 4 h (`stuck_s`), botões Reenfileirar e Ciente | config.py:391 |
+| Agente offline com trabalho vira item | 10 min (`offline_alert_s`) | config.py:396 |
+| Zumbi | 9 h | config.py:392 |
+
+> Exemplo: em 04/12/2026 a SISG-900 ficou 19 h delegada ao `esteira-executor-20` sem execução e a `sisgen-v2` não subiu nada do Backlog (PRAIA-198). Hoje, aos 20 min ela volta sozinha à fila e, enquanto está órfã, já não segura o reabastecimento.
+
+> QA vê: itens "KEY delegada sem execução" e "Execução de &lt;agente> pendente há N h (KEY)" em `precisa-de-voce`.
+
+*Fonte: maestro/vigias_globais.py:65-132, maestro/fila.py:359-363, docs/contrato.md §5.5.*
+
+## Estacionar
+
+**Para que serve.** Tira da frente das filas a issue que um agente marcou como bloqueada: ela vai para a coluna `Blocked`, sem delegate, e libera o executor.
+
+**Quando acontece.** Todo tick (também com a fila pausada), para issues em Todo ou In Progress com label `Bloqueio` ou `Parado` cuja execução já terminou.
+
+**Passo a passo.**
+1. Se o agente ainda tem run pendente na issue, espera (a guarda aceita o fechamento pela label).
+2. Se o registro já diz `parked` (uma pessoa trouxe a issue de volta), não repete.
+3. Grava a intenção de estacionar (`parking:<raia>` no banco) ANTES de mexer na issue.
+4. PATCH: coluna `Blocked` e delegate vazio.
+5. Registra: marca `parked`, tira a marca de integração, grava `blocked_since`, card "Bloqueada (&lt;labels>); estacionada em Blocked", histórico `parked_queue`, e conta o bloqueio para a suspensão do executor.
+6. Se o processo cair no meio, o `reconcile` (a cada tick e na partida) termina o registro; a intenção cuja issue perdeu as labels é esquecida.
+
+> Regra: uma pessoa que mexe numa issue estacionada é respeitada. Mover para a Todo com as labels ainda postas = retoma (o Maestro tira as labels e publica `Retomada — KEY`: "Issue tirada da coluna Blocked por uma pessoa: labels de bloqueio removidas e devolvida à fila."). Tirar as labels sem mover = "assumiu": a marca `parked` sai, os itens `bloqueio:` e `parado:` se resolvem com "Uma pessoa tirou as labels de bloqueio; a automação não mexe mais nela."
+
+> Exemplo: NOTA-733 recebe a label `Bloqueio` do executor e o run termina. No tick seguinte a issue vai para `Blocked` e o card mostra "Bloqueada (Bloqueio); estacionada em Blocked".
+
+> QA vê: coluna Blocked no It's a Plan; tag `bloqueada` do post em `esteira`; `/bloqueadas` no Discord lista as issues com Bloqueio/Parado ou estacionadas.
+
+*Fonte: maestro/fila.py:145-164, 125-143, maestro/parking.py, maestro/model.py:13.*
+
+## Triagem de bloqueios (suspender, passageiro, dependência, decisão)
+
+**Para que serve.** Decide, sem modelo de linguagem, o destino de cada issue estacionada: voltar sozinha, esperar outras issues ou pedir uma pessoa.
+
+**Quando acontece.** Todo tick, para as issues da coluna Blocked com Bloqueio/Parado. Com a fila da raia pausada, abre e atualiza os itens da caixa, mas não devolve nada à Todo.
+
+**Passo a passo.** O destino depende do campo `Tipo de bloqueio`:
+1. `passageiro`: devolve à fila quando a issue está bloqueada há 30 min (`passenger_wait_s`, contado de `blocked_since`), até 3 vezes por issue (`max_passenger_resumes`). Comentário `Retomada — KEY`: "Bloqueio passageiro há 30 min: devolvida à fila (retomada 1/3)." Na 4ª vez o item abre para uma pessoa: "Bloqueio passageiro voltou 3 vezes: agora precisa de uma pessoa."
+2. `dependência`: lê as bloqueadoras (links `blocks` do mesmo projeto e as KEYs do campo `Depende de`, relidas a cada 2 min). Quando todas estão em Done/Canceled, devolve à fila ("Todas as issues que a bloqueavam foram concluídas: devolvida à fila."). Sem nenhuma cadastrada, procura KEYs de projetos das raias no texto do `Bloqueio — KEY` e as grava em `Depende de`. Se alguma KEY não existe: "Depende de issue que não existe: &lt;KEYs>." e pede uma pessoa. Sem nenhuma: "Marcada como dependência, mas sem issue bloqueadora cadastrada..." e pede uma pessoa.
+3. `decisão humana`: com `Pergunta` e 2 a 8 `Opções`, abre o item de decisão (botões por opção, Responder, Manter, Cancelar issue). A primeira opção é a recomendada: sem resposta, sem Manter e sem comentário de pessoa por 4 h (`MAESTRO_DECISAO_AUTO_S`), contadas só em dia útil dentro de 08:00 a 20:00 (`MAESTRO_DECISAO_AUTO_JANELA`), a esteira segue com ela e avisa. Nunca vale em Risco Alto, raia Terraform, ou assunto de segredo, produção, LGPD, custo, jurídico, segurança, etc.; vale uma vez por issue.
+4. `validação inconclusiva`: item com Revalidar à frente; 6 h depois (`MAESTRO_INCONCLUSIVA_REVALIDAR_S`) sem resposta nem Manter, revalida sozinha, uma vez por issue.
+5. Sem tipo, 2ª reprovação, retomadas esgotadas ou decisão sem pergunta legível: item de bloqueio com Reenfileirar, Responder, Manter e Cancelar issue. O item mostra "Tipo do bloqueio: &lt;tipo ou não informado>.", "Parada desde dd/mm HH:MM em &lt;coluna>.", o último registro de agente (até 400 caracteres) e o último comentário de pessoa.
+6. Botão `Manter`: a issue continua bloqueada e o item some até mudar o tipo, as labels ou haver uma resposta nova (assinatura gravada em `kept`).
+7. Ao devolver à Todo (qualquer caminho), as retomadas automáticas recomeçam do zero e os campos do bloqueio (`Tipo de bloqueio`, `Pergunta`, `Opções`, `Depende de`) saem. `Resposta humana` antiga também sai, salvo quando o desbloqueio é a própria resposta.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Bloqueio passageiro volta à fila | 30 min (`passenger_wait_s`) | config.py:382 |
+| Máximo de retomadas de passageiro | 3 (`max_passenger_resumes`) | config.py:383 |
+| Cache de dependência | 2 min | triage.py:236 |
+| Cache do feed de issue bloqueada | 1 min | triage.py:27 |
+| Varredura de itens vencidos | a cada 5 min por item | triage.py:26 |
+| Decisão automática | 4 h, dia útil, 08:00-20:00 | config.py:385-386 |
+| Revalidação automática | 6 h, uma vez | config.py:387 |
+
+> Atenção: os itens da caixa "bloqueio:KEY" e "parado:KEY" usam o prefixo conforme a label (`Parado` ou `Bloqueio`), então uma issue com as duas aparece como `parado:`.
+
+> Exemplo: NOTA-760 bloqueada como `passageiro` às 09:00. Às 09:30 volta à Todo ("Bloqueio passageiro há 30 min: devolvida à fila (retomada 1/3)."). Bloqueada de novo mais duas vezes, na 4ª não volta: o item `bloqueio:NOTA-760` abre pedindo uma pessoa.
+
+> QA vê: item "KEY precisa de você (Bloqueio)" ou "KEY aguarda sua decisão" em `precisa-de-voce`; comentários `Retomada — KEY` e `Decisão — KEY` na issue; campo `Tipo de bloqueio`.
+
+*Fonte: maestro/triage.py:139-305, maestro/autonomia.py, maestro/actions.py:228-251, docs/contrato.md §5.2, §5.3.*
+
+## Suspender executor
+
+**Para que serve.** Tira do rodízio por 2 h o executor (ou integrador) cujas issues bloqueiam seguidamente, sinal de modelo, credencial ou revisor com problema.
+
+**Quando acontece.** Quando uma issue é estacionada (`parking.finish` chama o registro de bloqueio).
+
+**Passo a passo.**
+1. Ignora bloqueios com `Tipo de bloqueio` `decisão humana` ou `dependência`. Contam `passageiro`, sem tipo e qualquer outro.
+2. Guarda, por executor, a lista de (momento, issue) das últimas 2 h; a mesma issue não conta duas vezes.
+3. Com 2 issues diferentes na janela e sem suspensão em curso, suspende até agora + 2 h, abre o item `suspenso:<executor>` na caixa "&lt;executor> suspenso por 2 h 00 min" ("2 bloqueios em issues diferentes em 2 h 00 min (sem contar decisão humana nem dependência). Nada novo é delegado a ele; confira modelo, credenciais e revisor."), botão Liberar.
+4. No começo de cada fila, `expire_suspensions` encerra suspensões vencidas, zera a contagem e resolve o item ("A suspensão venceu; o executor volta a receber issues.").
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Bloqueios para suspender | 2 issues diferentes (`suspend_after`) | config.py:380 |
+| Janela e duração | 2 h (`suspend_window_s`) | config.py:381 |
+| Botão Liberar | `unsuspend:<executor>` | fila.py:122 |
+
+> Atenção: o contrato diz "bloqueios `passageiro` (ou sem tipo)". O código só exclui `decisão humana` e `dependência`; qualquer outro tipo também conta (na prática o `validação inconclusiva` não passa por aqui, porque é estacionado por outro caminho).
+
+> Exemplo: `esteira-executor-12` bloqueia NOTA-701 às 09:00 e NOTA-702 às 10:10, ambas sem tipo. Às 10:10 fica suspenso até 12:10. A NOTA-701 voltando a bloquear às 10:30 não soma.
+
+> QA vê: `/executores` mostra "suspenso até HH:MM"; item "esteira-executor-12 suspenso por 2 h 00 min" em `precisa-de-voce`.
+
+*Fonte: maestro/fila.py:103-122, 369-380, maestro/controls.py, docs/contrato.md §5.2.*
+
+## Segurar a entrega (hold) e esperas fora da raia
+
+**Para que serve.** Há três situações em que a entrega não deve ser devolvida ao executor porque o defeito não é do código dele: main quebrada, regra da branch que o App não passa e deploy que não converge. A entrega fica "segurada" só para ela, sem travar a raia.
+
+**Quando acontece.** Dentro do ciclo da esteira da raia (etapa `esteira:<raia>`), não na fila. Estão aqui porque aparecem no `/status` e na caixa.
+
+**Passo a passo.**
+1. Main quebrada (`hold.py`): se o PR falhou só em checks que a main da raia também falha, o item entra como `parada` com `Esteira = parada` só para ele, e o executor não é acionado. Um item único por raia, `main-quebrada:<raia>` ("[&lt;nome da raia>] main quebrada: &lt;checks>"), lista os checks e o link. Quando a main muda, ou um dos checks passa a ser ignorado (`ci.ignorar`), o item sai e a conferência decide de novo.
+2. Regra da branch (`regra.py`): o GitHub recusa o merge pela política da branch, o único faltante é a review do ruleset e `--admin` também é recusado. A entrega fica `parada`, com o item `regra-merge:<raia>` ("[&lt;nome>] a regra da branch &lt;branch> impede o merge da esteira"), e a cada 30 min (`rule_retry_s`) volta à preparação para tentar de novo, só se não houver outra entrega em preparação nem trem em andamento. Outras recusas de merge são tentadas até 3 vezes (`MAX_MERGE_ATTEMPTS`) e depois a issue é devolvida.
+3. Deploy que não converge (`espera.py`): o item entra em `aguardando_cluster`, fora da vaga da raia, é reconferido a cada tick e o relato `Relato: deploy de <raia> não convergiu (<sha7>)` fica aberto no OPS. Só depois de 24 h (`gitops_hold_max_s`) com a vaga livre vira `parada`.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Nova tentativa de merge segurado pela regra | 30 min (`MAESTRO_REGRA_RETRY_S`) | config.py:388 |
+| Recusas de merge antes de devolver | 3 | prepare.py:29 |
+| Sequência de recusas = mesma retenção | intervalo menor que 6 h, olhando 30 dias | regra.py:18-19 |
+| Espera do cluster antes de `parada` | 24 h (`gitops_hold_max_s`) | config.py:411 |
+| Estado equivalente no campo `Esteira` | `parada` | contrato §5.1 |
+
+> Exemplo: o check `Unit Tests` falha no PR da NOTA-710 e também na main (commit `3fa9c12`). A entrega é segurada e o item da caixa diz "Os checks Unit Tests falham também no commit 3fa9c12 da main (...). As entregas que falharam só neles ficam seguradas, sem serem devolvidas, até a main mudar. Seguradas: NOTA-710." Quando a main avança, o item sai e o PR é reconferido.
+
+> QA vê: campo `Esteira = parada` na issue; item em `precisa-de-voce`; `/status` com "seguradas (main quebrada): KEY" e "deploy quebrado/main quebrada há N min".
+
+*Fonte: maestro/hold.py, maestro/regra.py, maestro/espera.py, maestro/prepare.py:168-248, docs/contrato.md §5.4.*
+
+## Esperas por causa e a vez de atualizar a branch
+
+**Para que serve.** Registra o que cada raia esperou e por quê (para medir gargalo) e impede que todos os PRs atrás da main atualizem a branch ao mesmo tempo e afoguem os runners.
+
+**Quando acontece.** No fim de cada ciclo da raia (`settle_waits`), e na conferência de candidatas (`vez`).
+
+**Passo a passo (esperas).**
+1. Os passos do ciclo anotam o que esperam. A primeira anotação do ciclo vale pela raia.
+2. No fim do ciclo compara com a espera aberta (`esteira_wait:<raia>`). Se a issue ou a causa mudou, grava UMA linha `wait` no histórico (`raia`, `issue`, `causa`, `dur_s`) e abre a nova. Nunca uma linha por tick. Na fila, a causa `dominio` é uma espera por issue.
+3. Causas: `vaga` (outro item ocupa a raia), `ci`, `pausa` (esteira pausada), `drenagem`, `deploy_em_andamento`, `adocao`, `vez`, `dominio`. `/metrics` soma por raia e causa (`n`, `total_s`, `median_s`, `max_s`).
+
+**Passo a passo (vez).** Na raia com `ci.perfil = checks`, só um PR por vez é atualizado com a branch da raia e espera o CI do head novo. O PR atualizado fica com a vez (`vez_atualizacao:<raia>`), e as outras candidatas que precisariam atualizar esperam com a causa `vez`. A vez sai quando o PR é mergeado, devolvido, segurado, sai de `Aguardando Homologação`, ou depois de 3 h (`ci_pending_max_s`). O prazo recomeça a cada nova atualização do mesmo PR.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Teto de CI pendente / duração máxima da vez | 3 h (`MAESTRO_CI_PENDING_MAX_S`) | config.py:432 |
+| Regra da vez | 1 PR por vez; com trem, `atualizarParalelo` vagas | vez.py:15-17 |
+| Histórico guardado | 30 dias (`history_keep_s`) | config.py:441 |
+
+> Exemplo: com 25 entregas verdes atrás da main, só a primeira atualiza a branch; as outras 24 ficam com causa `vez` até o CI dela terminar. Antes dessa regra, em 20 e 21/11/2026, a `nota-carioca-v2` mergeava ~1 PR por hora com CI de 80 a 100 min.
+
+> QA vê: `/metrics` (`raias.<id>.waits`) e o texto "aguardando: ..." no log; o card do fórum mostra a fase `na fila`/`CI da fila`.
+
+*Fonte: maestro/esperas.py, maestro/vez.py, docs/contrato.md §5.4, §6.*
+
+## Continuação das raias novas
+
+**Para que serve.** Quando o item `Nova raia: <owner>/<repo>` chega a Done, as issues que esperavam essa raia são reativadas, uma só vez, sem clique de ninguém.
+
+**Quando acontece.** Etapa `continuacao`, depois dos vigias, só em raias com `novasRaias` (hoje a raia `esteira`).
+
+**Passo a passo.**
+1. Procura, entre as issues Done da raia, as de título `Nova raia: <owner>/<repo>`.
+2. Lê as linhas `Continua: DEV-191, OPS-12` da descrição (o It's a Plan não tem vínculo entre projetos, então vai em texto).
+3. Para cada KEY, ignora a que sumiu (404), é de projeto fora das raias ou já está concluída/cancelada.
+4. Relato (label `Relato`): comentário `Raia criada — KEY` e nova delegação ao agente dono (tira o delegate e põe de novo, porque delegar ao mesmo delegate não acorda ninguém). Qualquer outra issue: comentário com a chave humana mencionando `@esteira-sentinela` (issue do OPS que não é relato) ou `@esteira-qa`.
+5. O livro `continuacao:<id>` guarda o que já foi feito: um item é processado uma vez só e uma queda retoma do ponto exato.
+
+> Exemplo: `Nova raia: prefeitura-rio/app-x` conclui com `Continua: DEV-191`. A DEV-191 é um relato: ganha "Raia criada — DEV-191" e volta ao `esteira-qa`.
+
+> QA vê: comentário `Raia criada — KEY` ou a menção ao agente na issue que esperava.
+
+*Fonte: maestro/continuacao.py, docs/contrato.md §3.6.*
+
+## Pausa: fila, esteira e tudo
+
+**Para que serve.** Permite a quem opera parar o trabalho novo, globalmente ou por raia, sem derrubar o que já está em execução.
+
+**Quando acontece.** Sob comando (`/pausar`, `/retomar`, `POST /control`). Vale a partir do próximo tick.
+
+**Passo a passo.**
+1. `escopo` aceita `fila`, `esteira` ou `tudo` (padrão `tudo`); `raia` limita a uma raia pelo `id` (padrão: todas). No Discord é preciso o cargo `maestri-admin`.
+2. Cada escopo grava um controle: `queue_paused` e `esteira_paused`, globais ou `<chave>:<id da raia>`.
+3. Fila pausada (global ou da raia) segura delegar, retomar, reabastecer, integrar, consertar e o QA sob demanda. Mantém estacionar, respeitar mão humana, vigiar e abrir itens da caixa.
+4. Esteira pausada segura o início de candidata, o merge (causa `pausa`, mensagem "pronta; esteira pausada"), o trem, o QA sob demanda e a atualização do It's a Plan. O que já está em execução termina.
+5. Retomar a esteira de uma raia devolve o item `parada` à fase em que o disjuntor agiu, com prazos novos, e resolve o item `esteira-parada:<raia>`.
+6. Cada pausa deixa uma linha `action` no histórico (quem, escopo, raia, motivo) e um aviso silencioso em `resumo`: "Fila da raia &lt;nome> pausada por &lt;ator>: &lt;motivo>."
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Escopos | `fila` (queue), `esteira`, `tudo` | commands.py:59, actions.py:21 |
+| Chaves | `queue_paused[:raia]`, `esteira_paused[:raia]` | controls.py:12-14 |
+| Resposta do Discord | "Pausado: fila e esteira na raia X (por Fulano). Quem está executando termina o que começou." | ctl.py:151 |
+| Libera item parado | `/liberar <raia>` (esquece o item `parada`; a pausa continua) | actions.py:120 |
+
+> Atenção: `/liberar` não retoma a esteira. Ele esquece o item parado e a issue fica onde está para decisão humana; a pausa só sai com `/retomar`.
+
+> Exemplo: `/pausar escopo:fila raia:nota-carioca-v2` para de delegar e reabastecer na `nota-carioca-v2`; as issues em execução continuam e, se uma bloquear, é estacionada normalmente. As outras raias seguem.
+
+> QA vê: `/status` (linha "Fila pausada na raia X (motivo; ator, hora)" ou "Fila e esteira ativas"); `⏸` ao lado do nome da raia; aviso em `resumo`.
+
+*Fonte: maestro/controls.py, maestro/actions.py:56-136, bot/esteira_bot/ctl.py:142-165, maestro/status.py:240-256.*
+
+## Drenagem
+
+**Para que serve.** Prepara a esteira para manutenção: nada novo começa e se espera acabar o que está em andamento. A atualização do It's a Plan a usa (`by = maestro:itsaplan`).
+
+**Quando acontece.** `/drenar [minutos]` (cargo `maestri-admin` mais usuário em `admins`), `POST /drain`, ou a atualização automática.
+
+**Passo a passo.**
+1. O pedido grava `draining` com prazo (`until`), `requested_at` e o número do tick. Renovar não reinicia a contagem de "ocioso". Aviso: "Drenagem pedida por &lt;ator> por N min: a fila e a esteira não começam nada novo."
+2. Com a drenagem ativa: a fila não delega (executor nem integrador), não retoma, não conserta; a esteira não inicia candidata nem merge nem trem; o dispatcher não cria Job novo (consulta `GET /drain` antes de cada um); o QA sob demanda e o validador não são acionados. O reabastecimento continua.
+3. `idle` (ociosa) exige as três condições: nenhum Job ativo em `esteira-agentes` (cluster ilegível = não ociosa), pelo menos 60 s desde o pedido e um tick completo depois dele. Run pendente sem Job (parado no portão do dispatcher) e item em validação à espera do validador não seguram.
+4. `GET /drain` devolve `{draining, until, by, idle, reasons[]}`; o dispatcher só olha `draining`.
+5. O prazo vencido encerra sozinho ("A drenagem venceu (prazo): a fila e a esteira voltam a trabalhar."); `/fim_drenagem` encerra antes ("Drenagem encerrada por &lt;ator>").
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Duração padrão da API | 30 min (`MAESTRO_DRAIN_TTL_S`) | config.py:433 |
+| Duração padrão do `/drenar` no Discord | 60 min; aceita 1 a 1440 | ctl.py:23, commands_admin.py |
+| Limites do pedido na API | mínimo 10 s, máximo 24 h | drain.py:22-23 |
+| Tempo mínimo até `idle` | 60 s (`drain_min_s`) | config.py:436 |
+
+> Atenção: a duração padrão depende de quem pede: 60 min pelo `/drenar` e 30 min na API ou CLI sem `ttl_s`. O contrato não fixa o padrão.
+
+> Exemplo: `/drenar minutos:20` responde "Drenagem iniciada por Fulano por 20 min." seguido de "Drenando: sim · ociosa: não · motivos: menos de 60 s desde o pedido, Job ativo em esteira-agentes: run-7 (NOTA-812, esteira-executor-3)". Quando o último Job acaba e passam 60 s e um tick, `ociosa: sim`.
+
+> QA vê: `/status` ("Drenando até HH:MM (pedido de &lt;ator>)"), resposta do `/drenar`, aviso em `resumo`. Na espera da raia, a causa `drenagem` aparece em `/metrics`.
+
+*Fonte: maestro/drain.py, maestro/fila.py:398-410, bot/esteira_bot/ctl.py:178-196, docs/contrato.md §5.6.*
+
+## Disjuntor (provedor e orçamento)
+
+**Para que serve.** Segura a esteira inteira quando o provedor de modelo está falhando ou o orçamento do Bifrost acabou, para não gastar nem criar Jobs que vão falhar. A esteira usa uma única virtual key do Bifrost, então o problema é global, não da issue.
+
+**Quando acontece.** O dispatcher reporta o desfecho de cada Job (`POST /breaker`): exit 4 = erro de provedor, exit 10 = orçamento esgotado, exit 0 = sucesso.
+
+**Passo a passo.**
+1. `provedor`: soma 1 a cada erro. Na segunda falha seguida (`breaker_failures`), abre por 15 min (`breaker_open_s`). Cada nova falha com contagem >= 2 renova os 15 min. Um Job com sucesso zera a contagem e fecha ("Disjuntor de provedor fechado (&lt;agente> concluiu com sucesso)").
+2. `orcamento`: abre na hora por 30 min (`MAESTRO_BUDGET_PAUSE_S`), abre o item `orcamento-bifrost` ("Orçamento do Bifrost esgotado", botões Liberar agora e Ciente) e renova a cada falha igual. Sucesso de outro Job não o fecha (um Job que já rodava pode terminar bem sem o orçamento ter voltado): só o prazo ou o botão. A falha de provedor sobre o de orçamento apenas conta.
+3. Aberto, o disjuntor segura delegação, retomadas, consertos, integrações, reabastecimento, acionamento de validador, QA sob demanda e todo Job novo do dispatcher. Não impede estacionar, triagem nem itens da caixa.
+4. `Liberar agora` (`breaker_reset`) fecha na hora qualquer motivo e resolve o item. O prazo vencido resolve o item sozinho ("O prazo do disjuntor venceu: a esteira volta a delegar e validar.").
+5. Falha de orçamento numa execução de executor volta à fila sem gastar retomada (`BUDGET_FAILURE`, prefixo `exit 10:`).
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Erros de provedor seguidos para abrir | 2 | config.py:437 |
+| Tempo aberto (provedor) | 15 min | config.py:438 |
+| Tempo aberto (orçamento) | 30 min, renova | config.py:439 |
+| Quem fecha provedor | sucesso de Job, prazo, botão | breaker.py:60-64 |
+| Quem fecha orçamento | só prazo ou botão Liberar agora | breaker.py:61, 93-105 |
+| `POST /breaker {ok:true}` sem `kind` | vale `provedor`, nunca fecha o de orçamento | contrato §5.6 |
+
+> Exemplo: às 10:00 um Job sai com exit 4 (falhas = 1). Às 10:06, outro: abre até 10:21 ("Disjuntor de provedor aberto por 15 min (&lt;provedor>): 2 erros seguidos, o último em esteira-executor-5. Nenhum Job novo é criado até fechar."). Às 10:12 um Job que já rodava termina com sucesso e fecha. Já com exit 10 às 10:00, abre até 10:30 e só fecha antes disso por `Liberar agora`.
+
+> QA vê: primeira linha do `/status`: "Disjuntor aberto: orçamento do Bifrost esgotado até HH:MM; botão Liberar no Precisa de você" ou "Disjuntor de provedor aberto até HH:MM (provedor)"; item em `precisa-de-voce`; `/budget`; aviso em `resumo`. Não está claro, no código lido, qual canal recebe o `notice` de abertura: o mapeamento do bot manda todo `notice` a `resumo`.
+
+*Fonte: maestro/breaker.py, maestro/fila.py:29-31, 398-410, docs/contrato.md §5.6, §8.*
+
+## QA sob demanda e fila elegível
+
+**Para que serve.** Mede quantas issues podem começar agora em cada raia e, se a fila cai abaixo do mínimo, pede uma rodada extra do QA para criar issues novas. É o que impede a raia de secar.
+
+**Quando acontece.** Etapa `qa-sob-demanda`, logo depois da fila, em raias com o campo `qa`.
+
+**Passo a passo.**
+1. Mede a fila elegível: Todo e Backlog sem delegate, sem `Bloqueio`/`Parado`/`Gate`/`Adiar`, sem bloqueadora aberta, fora as que uma pessoa tirou da delegação automática, e, com `dominioMax`, só as que cabem no domínio (as elegíveis ocupam as vagas na ordem da fila).
+2. Abaixo de `qa.minimo`, e com intervalo desde a última rodada vencido, cria a execução do agente do agendamento com um cabeçalho "Rodada extra da raia &lt;nome>, pedida pela esteira em dd/mm/aaaa, HH:MM BRT: a fila está abaixo do mínimo de N."
+3. Não pede com esteira ou fila pausada, drenagem, disjuntor aberto, agendamento pausado, rodada da raia já em andamento ou antes do intervalo. Erro do It's a Plan: só log, nova tentativa em 15 min.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| `nota-carioca-v2` | mínimo 10, intervalo 120 min | raias.json |
+| `sisgen-v2` | mínimo 8, intervalo 120 min | raias.json |
+| Nova tentativa após erro | 15 min | qa_sob_demanda.py:48 |
+| Cache dos agendamentos | 2 min | qa_sob_demanda.py:49 |
+| Rodada velha (a fila pode ter mudado) | mais de 1 h depois do pedido | qa_sob_demanda.py:54 |
+
+> Exemplo: na `nota-carioca-v2` há 6 issues elegíveis; abaixo de 10, o Maestro cria a rodada. O cabeçalho diz "A fila elegível medida agora pela regra do Maestro tem 6 issues." e lista as KEYs fora por dependência, domínio e label (até 10 por grupo).
+
+> QA vê: `/status` ("fila elegível 6 (mín. 10)"), JSON `fila_elegivel` e `qa-rodadas`.
+
+*Fonte: maestro/qa_sob_demanda.py, docs/contrato.md §5.2.*
+
+## Caminhos permitidos (raia da própria esteira)
+
+**Para que serve.** Trava determinística: numa raia com `caminhos`, o PR que muda qualquer arquivo fora dos padrões não é mergeado e volta ao executor. Evita que a raia `esteira` (cujo merge publica a própria esteira) receba mudança de código ou de workflow por esse caminho.
+
+**Quando acontece.** Na conferência da entrega, a cada PR.
+
+**Passo a passo.**
+1. Cada padrão é um glob (`fnmatch`) relativo à raiz do repositório; `*` e `**` casam qualquer coisa, inclusive `/`. O padrão começa por texto literal (um `*` à frente desligaria a trava).
+2. Lista não vazia, sem repetição, sem `/` inicial nem `..`; valor inválido impede o Maestro de subir.
+3. Os arquivos do PR que nenhum padrão casa são "de fora"; o PR é devolvido citando até 5 deles, sem contar reprovação. Falha ao listar os arquivos não deixa o PR passar.
+
+> Exemplo: a raia `esteira` aceita `config/raias.json`, `config/produtos.json`, `config/jira.json`, `config/itsaplan/agendamentos/*` e `deploy/configuracao/*`. Um PR que também mude `maestro/fila.py` é devolvido.
+
+> QA vê: comentário `Homologação — KEY` com a lista de arquivos de fora.
+
+*Fonte: maestro/caminhos.py, maestro/delivery.py:24, 179-190, docs/contrato.md §3.6.*
+
+## Comandos e onde cada coisa aparece
+
+| Comando ou botão | Quem | Efeito na fila | Onde se vê |
+|---|---|---|---|
+| `/status` | `maestri-admin` | mostra pausas, drenagem, disjuntor, raias, executores | resposta do bot (até 1900 caracteres) |
+| `/pausar [escopo] [raia]` e `/retomar` | `maestri-admin` | pausa/retoma `fila`, `esteira` ou `tudo` | resposta, `resumo`, `/status` |
+| `/liberar <raia>` | `maestri-admin` | esquece o item `parada` da raia | resposta; a issue fica onde está |
+| `/executores` | `maestri-admin` | lista o pool; botões para pausar, retomar e retirar a suspensão de cada agente (`POST /executors/<agente>`) | mensagens por pool |
+| `/enfileirar KEY` | `maestri-admin` | move para a Todo, limpa Bloqueio/Parado e a marca `manual` | issue na Todo, itens resolvidos "Reenfileirada por &lt;ator>." |
+| `/delegar KEY [executor]` | `maestri-admin` | delega a mão (sem executor, usa o primeiro livre; 409 "nenhum executor livre agora"); do Backlog sobe à Todo; ignora teto e domínio | delegate na issue |
+| `/desdelegar KEY` | `maestri-admin` | tira o delegate e marca `manual`: a fila não a delega | issue sem delegate; sai da fila elegível |
+| `/bloqueadas` | `maestri-admin` | lista Bloqueio/Parado e estacionadas | resposta |
+| `/drenar [min]`, `/fim_drenagem` | `maestri-admin` + `admins` | drenagem | `/status`, `resumo` |
+| Botão Reenfileirar (`requeue`) | `maestri-admin` | desbloqueia ou reenfileira | `precisa-de-voce` |
+| Botão Liberar (`unsuspend`) | `maestri-admin` | retira a suspensão do executor | item `suspenso:<executor>` resolvido |
+| Botão Liberar agora (`breaker_reset`) | `maestri-admin` | fecha o disjuntor | item `orcamento-bifrost` |
+| Botão Manter (`keep`) | `maestri-admin` | silencia o item até algo mudar | item some |
+| Botão Cancelar issue | `maestri-admin`, com confirmação | coluna `Canceled` com `Decisão — KEY` | issue cancelada |
+
+> Regra: toda ação de operador grava uma linha `action` no histórico com o ator (`discord:<id>:<nome>`), seja comando, botão ou ops.
+
+> Atenção: `/delegar` e `/desdelegar` exigem raia ativa (409 "não está numa iniciativa de raia ativa") e recusam issue que está na esteira (409 "está na esteira (&lt;fase>)").
+
+*Fonte: maestro/actions.py, bot/esteira_bot/commands.py:81-160, commands_admin.py, ctl.py, docs/contrato.md §6, §9.*
+
+## Parâmetros de configuração da fila (resumo)
+
+| Parâmetro | Padrão | Variável de ambiente | Onde |
+|---|---|---|---|
+| Intervalo do tick | 20 s | `MAESTRO_INTERVAL_S` | config.py:358 |
+| Carência na Todo (`grace_s`) | 60 s | não configurável | config.py:370 |
+| Online (`online_s`) | 180 s | `MAESTRO_ONLINE_S` | config.py:371 |
+| Janela de trabalho ativo (`active_s`) | 90 min | não configurável | config.py:372 |
+| Execução morta (`dead_s`) | 30 min | não configurável | config.py:373 |
+| Retomadas (`max_requeues`) | 3 | não configurável | config.py:374 |
+| Preferência por executor anterior | 5 min | não configurável | config.py:377 |
+| Espera por integrador | 10 min | `MAESTRO_INTEGRACAO_ESPERA_S` | config.py:379 |
+| Suspensão | 2 bloqueios / 2 h | não configurável | config.py:380-381 |
+| Passageiro volta | 30 min, até 3 vezes | não configurável | config.py:382-383 |
+| Decisão automática | 4 h, 08:00-20:00, dia útil | `MAESTRO_DECISAO_AUTO_S`, `..._JANELA` | config.py:385-386 |
+| Revalidação automática | 6 h | `MAESTRO_INCONCLUSIVA_REVALIDAR_S` | config.py:387 |
+| Órfã vira item / reenfileira | 10 min / 20 min | `MAESTRO_ORFA_REENFILEIRA_S` (só o segundo) | config.py:397-398 |
+| Zumbi | 9 h | `MAESTRO_ZOMBIE_RUN_S` | config.py:392 |
+| Drenagem padrão / mínimo | 30 min / 60 s | `MAESTRO_DRAIN_TTL_S` | config.py:433-436 |
+| Disjuntor provedor | 2 falhas, 15 min | não configurável | config.py:437-438 |
+| Disjuntor orçamento | 30 min | `MAESTRO_BUDGET_PAUSE_S` | config.py:439 |
+
+Campos de raia que a fila usa, com dois exemplos reais de `config/raias.json`:
+
+| Campo | `nota-carioca-v2` | `sisgen-v2` | Efeito |
+|---|---|---|---|
+| `projeto` | `NOTA` | `SISG` | de onde vêm as issues |
+| `executoresMax` | 4 | 6 | teto de issues nas mãos de executores |
+| `dominioMax` | 3 | 3 | issues em andamento por domínio |
+| `trem.max` / `profundidade` | 8 / 3 | 8 / 3 | lote do trem de merge (esteira, não fila) |
+| `qa.minimo` / `qa.intervaloMin` | 10 / 120 | 8 / 120 | fila elegível mínima e intervalo |
+
+> Atenção: "afinidade" não é campo de raia. É uma regra do código da delegação (tópico "Escolha do executor"); `config/raias.json` não tem esse campo, e as outras 51 raias não têm `executoresMax` nem `dominioMax`.
+
+*Fonte: maestro/config.py:348-445, 470-520, config/raias.json.*
+
+## Resumo das divergências entre contrato e código
+
+| Tema | Contrato diz | Código faz |
+|---|---|---|
+| Elegível a subir do Backlog | sem bloqueadora por `blocks` ou `Depende de` | só links `blocks` (`open_blockers`); `Depende de` só vale na triagem |
+| Suspensão por bloqueio | conta `passageiro` ou sem tipo | conta tudo, menos `decisão humana` e `dependência` |
+| Duração padrão da drenagem | não fixa | 60 min no `/drenar`, 30 min na API sem `ttl_s` |
+| Drenagem e reabastecimento | lista o que a drenagem barra (delegação, retomada, validador, merge, trem), sem citar reabastecimento | o reabastecimento segue durante a drenagem; só o disjuntor o barra |
+| Ordem de delegação | "prioridade, `Reprovado homologação` primeiro..." | prioridade primeiro, depois a label |
+| Executores ativos hoje | 10 ativos, 14 pausados desde 09/12/2026 | estado de execução (controle no banco), não está no repositório |
+
+Não está claro, no código lido, em que canal cai o `notice` de abertura do disjuntor ou da drenagem além do `resumo` (o bot manda todo `notice` para lá, silencioso); e não está claro quantos executores estão pausados neste momento (só o `/executores` mostra).
+
+## Ver também
+
+- [Merge, trem, deploy e validação](/esteira-iplan/merge-trem-deploy-validacao): o passo seguinte da issue
+- [Vigias, saúde e incidentes](/esteira-iplan/vigias-saude-incidentes): o que segura a fila sozinho
+- [O bot do Discord](/esteira-iplan/bot-do-discord): pausar e drenar
