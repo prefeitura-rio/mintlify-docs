@@ -1,0 +1,164 @@
+---
+title: "Teste de UX, 13/12/2026"
+description: "Resultado do teste de UX da v2: fluxos, acessibilidade, responsivo e achados."
+---
+
+Capturas: seção "Capturas" no fim desta página (os nomes aparecem entre parênteses em cada achado).
+
+## Resumo
+
+1. A interface está bem acabada. O teclado funciona do começo ao fim, o foco é visível, o painel de acessibilidade é completo e os diálogos prendem o foco e fecham com Esc.
+2. Em celular (375 px), tablet (768 px) e zoom de 200% e 400% não houve estouro de largura em nenhuma das telas testadas (22 telas dos 4 perfis, em cada uma das 4 larguras). Só as tabelas largas rolam por dentro do próprio quadro, o que é aceitável.
+3. Os fluxos testados concluíram: emitir, cancelar, denunciar (sem anexo), enviar mensagem, exportar CSV e verificar autenticidade. Os textos de erro e de validação são em geral claros e dizem o que fazer.
+4. Os problemas são de coerência de mensagem, de foco depois de ações e de pequenos vazios de informação. Nenhum bloqueia o uso: 2 achados de severidade média, o resto baixa.
+5. Os tempos de carga ficaram entre 0,6 e 1,6 s em todas as telas. Houve um único pico de 4,2 s, em carga fria, que não se repetiu.
+
+## O que foi testado
+
+- **Commit testado.** O app rodou a partir de `varredura-0412/repro` e dos binários de 04/12. Essa pasta não é um repositório git, então não há SHA. A última migration aplicada é `20261202185827`.
+  - O repositório local está em `ca49e3b2` (26/11), mais antigo e diferente do que foi testado.
+  - Para saber o commit exato, é preciso conferir quando o `repro` foi copiado.
+- **Como foi feito.** Stack local com build de produção em `localhost:3100`, contas sintéticas e o emissor OIDC local.
+  - As capturas e as medições vieram do Chrome controlado por script (Playwright, `chrome`). Não usei o Browser pane, porque ele não grava as capturas em arquivo.
+  - Nas páginas, olhei título, rótulos de campo, nomes acessíveis, ordem de Tab, indicador de foco, estouro de largura e erros de console.
+  - Para o contraste, fiz uma checagem automática em 9 telas.
+- **Público.** Início, verificação de autenticidade com campos vazios, CPF inválido, código errado e nota correta e cancelada, lista de prestadores e Sorteio Carioca.
+- **Contribuinte** (CPF CPF sintético).
+  - Todas as 43 rotas do menu abriram.
+  - Emitir DSPREST: envio vazio, tomador por apelido, rascunho automático e descarte, revisão e emissão.
+  - Lista de notas, detalhe, cancelamento (sem motivo e com motivo), exportar CSV, minhas exportações, mensagens (lista, nova, enviar) e início.
+- **Tomador.** As 27 rotas abriram. Denúncia nos 4 passos, com CPF inválido, data inválida, anexo inválido e anexo grande demais.
+- **Fiscal.** As 89 rotas abriram. Lista de contribuintes, filtro sem resultado e consolidada.
+- **Acessibilidade.** Tab pelo início e pelo formulário de emissão, diálogo (foco, Tab, Esc, retorno do foco), painel de acessibilidade e contraste automático.
+- **Responsivo.** 375, 768, 640 (equivale a zoom 200%) e 320 (equivale a zoom 400%).
+
+## O que NÃO foi testado
+
+- Leitor de tela de verdade. Só olhei os nomes acessíveis (rótulos e `aria`), não a leitura.
+- Firefox e Safari. Só Chrome.
+- Gravação de anexo na denúncia. O ambiente local não tem armazenamento de anexos, então o anexo válido deu erro e **não verifiquei** o caminho feliz com anexo.
+- Ações do fiscal que escrevem: análise de cancelamento e resposta de mensagem. Também não testei as telas de remessa, DIRF e sorteio com dados, nem o RPS do formulário de emissão.
+- Troca de perfil pelo mesmo navegador, sair e entrar de novo.
+- PDF e impressão (só conferi que o link existe).
+- Estados de "carregando" e de erro de rede. Nada ficou lento o bastante para vê-los.
+- Libras, o VLibras e as opções de fonte do painel de acessibilidade. Só confirmei que o painel abre e lista as opções.
+- Dados reais. Tudo foi sintético, em ambiente local.
+
+## Achados
+
+### Média
+
+**M1. Contribuinte · Emitir DSPREST · a mensagem de bloqueio contradiz o que o sistema faz**
+- Passos: preencha tudo sem tomador, clique em "Revisar e emitir" e depois em "Emitir DSPREST" (c07-emitir-resultado).
+- Aconteceu: abre "Confirmação da emissão", que diz que a emissão de DSPREST **não é permitida** para competências a partir de 01/05/2026. Em seguida a DSPREST é emitida normalmente, com competência 12/2026.
+- Esperado: o aviso condizer com o resultado. Se for só informativo, dizer "você pode continuar".
+- Reproduzido: 2 vezes.
+
+**M2. Contribuinte · Emitir DSPREST · o erro de tomador só aparece no fim e não diz o que fazer**
+- Passos: em "Quem contratou o serviço", escolha um tomador (por exemplo `90000000337`), preencha o resto e vá à revisão.
+- Aconteceu: "Não é possível emissão com a indicação do Tomador do serviço". Antes disso, a tela diz que sem tomador "a DSPREST não gera crédito" e convida a escolher um. As duas mensagens se contradizem, e o erro não diz "remova o tomador".
+- Esperado: avisar na hora de escolher o tomador, ou dizer na mensagem que ele deve ser removido.
+- Reproduzido: 1 vez.
+- Dúvida: a regra pode depender do tipo de contribuinte. Testei só o contribuinte PF.
+
+### Baixa
+
+**B1. Contribuinte · Emitir DSPREST · erros de validação não ficam ligados aos campos** (c02-emitir-envio-vazio)
+- Envie o formulário vazio.
+- O resumo no topo lista 4 erros e recebe o foco (ponto positivo). Mas nenhum campo fica marcado: não tem borda vermelha, mensagem junto ao campo nem `aria-invalid`.
+- Esperado: marcar também os campos e ligá-los ao resumo. Na tela de cancelamento isso já acontece: a mensagem aparece junto ao campo.
+
+**B2. Foco se perde depois de emitir e depois de cancelar**
+- Depois de "Confirmar" na emissão e de "Cancelar a DSPREST" no cancelamento, o foco vai para o `<body>`. Quem usa teclado ou leitor de tela volta ao início da página, sem anúncio do resultado.
+- Esperado: mover o foco para o título ou a mensagem de sucesso.
+- Reproduzido: 2 vezes.
+
+**B3. Cancelamento e denúncia · foco não vai ao campo com erro**
+- Em `/contribuinte/notas/<insc>/<n>/cancelamento`, envie sem motivo. A mensagem "Motivo não informado" é boa, mas o foco fica no botão (c13-cancelar-vazio).
+- Na denúncia, passo 3 vazio, o foco também fica no botão.
+- Esperado: foco no primeiro campo com erro.
+
+**B4. Fiscal · Lista de contribuintes abre em branco** (f01-fiscal-contribuintes)
+- Não há nenhuma instrução, como "Informe um filtro e clique em Consultar". Quem chega pela primeira vez não sabe se carregou. O estado "sem resultado" depois da busca é bom.
+- Também há um filtro aplicado em silêncio ("Perfil Configurado: Sim") que só aparece depois da busca.
+
+**B5. Fiscal · Sorteio · títulos repetidos**
+- `/fiscal/sorteio-carioca/consulta-premiados` mostra o mesmo título e o mesmo `<h1>` de `/participantes`: "Números Participantes para o Sorteio Carioca". A tela de premiados deveria ter título próprio.
+
+**B6. Títulos da aba que não batem com a tela (WCAG 2.4.2)**
+- Detalhe de nota do tomador: `<title>` é "Documento Fiscal" e o `<h1>` é "DSPREST nº 0000000X". É igual em todas as notas.
+- Cancelamento: o `<title>` anuncia "Documento Fiscal".
+- Mensagens do contribuinte: 5 páginas distintas com o mesmo `<title>`.
+
+**B7. Mensagens · categoria padrão "Alerta"**
+- Em "Escrever Mensagem para a Prefeitura", a categoria já vem como "Alerta" (a primeira da lista). Quem não mexe envia como "Alerta" (m03-mensagem-enviada). Seria melhor "Selecione" ou uma categoria neutra.
+
+**B8. Exportar CSV · sem confirmação na tela**
+- Em Notas, "Exportar > Excel (CSV)" baixa o arquivo em 2 s e não mostra nada na página. Uma frase como "Exportação gerada: nome do arquivo" ajudaria. Nenhum rótulo explica "Ver 3.0" (termo do legado).
+
+**B9. Denúncia · diálogo com texto repetido e erro técnico**
+- O diálogo "Confirma o registro de sua denúncia?" repete a mesma frase no título e no corpo.
+- O erro de armazenamento mostra `idCorrelacao`, um termo interno que o cidadão não entende (d11-denuncia-erro-armazenamento). A mensagem em si é clara e os dados e o arquivo foram mantidos. Registrar sem anexo funcionou (denúncia nº 3).
+- A máscara de data aceita `31/02/2026` e só reclama no envio (a mensagem de erro aparece, mas só ali).
+
+**B10. Revisão da emissão · breadcrumb inconsistente**
+- Depois de descartar o rascunho, a revisão abriu em `/contribuinte/notas/emitir?etapa=revisao` com o breadcrumb "Documentos Fiscais Emitidos" (1 vez). Sem rascunho, abriu em `/contribuinte/declaracoes/prestados?etapa=revisao`, com "Emitir DSPREST". O texto "use Alterar" também difere do botão "Voltar e corrigir".
+- Não reproduzi de forma estável, por isso a severidade é baixa.
+
+**B11. Geral · botões flutuantes de acessibilidade e Libras cobrem conteúdo em 375 px** (m-montagem-375)
+- Ficam sobrepostos aos cards e campos à direita, junto com a barra de abas inferior.
+
+## O que funcionou bem
+
+Estes pontos valem manter:
+- **Validação e confirmação.** Mensagens de validação em português e que dizem o que fazer (verificação pública, anexos: "Escolha um arquivo de até 1 MB"). Confirmação antes de descartar rascunho, cancelar e registrar denúncia.
+- **Formulários.** Rascunho automático, com aviso "Continuamos de onde você parou". Máscaras de CPF/CNPJ, que também apontam o CPF inválido. Campo de valor em centavos.
+- **Resultado da emissão.** Mostra número, código de verificação, "o que acontece agora" e vencimento da guia.
+- **Teclado e painel.** Skip link e foco visível em todos os elementos testados (36 de 36). O painel de acessibilidade tem contraste, tamanho e fonte.
+- **Menu e responsivo.** O menu lateral vira uma barra de abas no celular.
+
+## Não reproduzido ou descartado
+
+- Um 404 de recurso no console aparecia na primeira tela de cada perfil. Não consegui ligar a nenhuma URL específica, e não houve falha visível.
+- Os "botões sem nome" que o script apontou em `/ajuda` e `/tomador/documentos` era falso positivo (links com texto na URL e botões de mês com texto interno).
+- O contraste automático acusou o texto branco dos cartões em degradê. Pela captura estão legíveis, então foi falso positivo.
+
+## Dados criados no ambiente local (sintéticos)
+
+- DSPREST nº 18 do contribuinte PF, emitida e depois cancelada.
+- Denúncia nº 3 (sem anexo).
+- Mensagem nº 1, enviada para a Prefeitura.
+- Rascunhos de emissão descartados.
+
+## Capturas
+
+Capturas do teste de UX, em ambiente local com dados sintéticos. Binários de 04/12, não a main de 10/12.
+
+### c02-emitir-envio-vazio
+
+![Envio vazio](/images/nota-carioca-v2/ux/c02-emitir-envio-vazio.jpg)
+
+### c07-emitir-resultado
+
+![Confirmação da emissão](/images/nota-carioca-v2/ux/c07-emitir-resultado.jpg)
+
+### c13-cancelar-vazio
+
+![Cancelar sem motivo](/images/nota-carioca-v2/ux/c13-cancelar-vazio.jpg)
+
+### d11-denuncia-erro-armazenamento
+
+![Falha ao gravar o anexo](/images/nota-carioca-v2/ux/d11-denuncia-erro-armazenamento.jpg)
+
+### f01-fiscal-contribuintes
+
+![Lista de Contribuintes, ao abrir](/images/nota-carioca-v2/ux/f01-fiscal-contribuintes.jpg)
+
+### m-montagem-375
+
+![m montagem 375](/images/nota-carioca-v2/ux/m-montagem-375.jpg)
+
+### m03-mensagem-enviada
+
+![Mensagem enviada](/images/nota-carioca-v2/ux/m03-mensagem-enviada.jpg)
+

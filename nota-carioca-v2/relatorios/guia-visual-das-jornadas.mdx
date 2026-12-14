@@ -1,0 +1,344 @@
+---
+title: "Guia visual das jornadas"
+description: "As telas da v2 passo a passo, por perfil, com o que funciona bem e onde a interface confunde."
+---
+
+As telas da v2 passo a passo, por perfil, com o que o usuário vê, o que funciona bem e onde a interface confunde.
+
+Versão para UX e QA. Complementa o documento técnico "Nota Carioca: do legado à v2".
+
+13/12/2026. Todas as telas são de ambiente local, com dados sintéticos.
+
+> **Leia antes.** Binários de 04/12, não a main de 10/12. As capturas vieram do teste de UX de 13/12 (Chrome, 1280 px de largura e 375 px no celular). O app testado é de 04/12 e a main já avançou até 10/12, então uma tela pode ter mudado. Não há prints do legado: ele não foi executado, só lido. Este guia não substitui o teste de UX: resume as capturas dele.
+
+## 1. Como ler este guia
+
+Cada jornada é uma sequência de telas numeradas, na ordem em que a pessoa as vê. Embaixo de cada tela há uma frase do que acontece. Quando a tela mostra um problema, ele vem marcado com o código do achado ([M1] média,  [B3] baixa), o mesmo do relatório de UX.
+
+| Perfil | Quem é | O que faz no sistema | Jornadas neste guia |
+|---|---|---|---|
+| Público | Qualquer pessoa, sem login | Confere se uma nota é verdadeira, consulta serviços e prestadores | 2.1 |
+| Contribuinte | Prestador de serviço (aqui, pessoa física de teste) | Emite e cancela DSPREST, exporta notas, fala com a Prefeitura | 2.2 a 2.5 |
+| Tomador | Quem contratou o serviço | Vê os documentos recebidos e denuncia irregularidade | 2.6 |
+| Fiscal | Servidor da Prefeitura | Consulta contribuintes e a situação consolidada | 2.7 |
+
+DSPREST é a Declaração de Serviços Prestados, o documento que o contribuinte emite no lugar da nota fiscal tradicional.
+
+**Resultado em uma linha.** Os fluxos testados concluíram (emitir, cancelar, denunciar sem anexo, enviar mensagem, exportar, verificar). Há 2 achados de severidade média e 11 de baixa. Nenhum impede o uso. Detalhes na seção 5.
+
+## 2. Jornadas, tela a tela
+
+### 2.1 Público: verificar se uma nota é autêntica
+
+**Quem:** qualquer pessoa, sem login   **Objetivo:** conferir uma DSPREST com CPF/CNPJ do prestador, número e código de verificação
+
+![Entrada do site](/images/nota-carioca-v2/guia-visual/guia-01.jpg)
+
+1. **Entrada do site** A página inicial oferece busca ("O que você precisa?"), os serviços públicos e, em destaque, um cartão azul para verificar uma nota. Quem tem login entra por "Entrar no sistema".
+
+![Formulário de verificação](/images/nota-carioca-v2/guia-visual/guia-02.jpg)
+
+2. **Formulário de verificação** Três campos: CPF/CNPJ do prestador, número da DSPREST e código de verificação. Cada um traz uma dica de formato embaixo.
+
+![Envio sem preencher](/images/nota-carioca-v2/guia-visual/guia-03.jpg)
+
+3. **Envio sem preencher** Um resumo vermelho no topo lista o que falta, e cada campo repete a mensagem. O texto diz o que fazer ("Preencha o número da DSPREST").
+
+![Código que não confere](/images/nota-carioca-v2/guia-visual/guia-04.jpg)
+
+4. **Código que não confere** A mensagem "Número da DSPREST e Código de Verificação não conferem" aparece abaixo do botão, sem revelar qual dos dois está errado.
+
+![Nota encontrada](/images/nota-carioca-v2/guia-visual/guia-05.jpg)
+
+5. **Nota encontrada** Mostra os dados principais da DSPREST e, em amarelo, o aviso de que ela está **cancelada**. Dá para abrir o documento completo.
+
+**Para quem testa:** confira o caso da nota cancelada: o aviso amarelo precisa ser impossível de não ver. Não foi testada a leitura por leitor de tela.
+
+### 2.2 Contribuinte: emitir uma DSPREST
+
+**Quem:** contribuinte logado   **Objetivo:** declarar um serviço prestado e receber o número e o código de verificação
+
+![Início do contribuinte](/images/nota-carioca-v2/guia-visual/guia-06.jpg)
+
+1. **Início do contribuinte** Saudação, atalhos "Duplicar a última" e "Emitir DSPREST", cartões com guia do mês, valores e mensagens e a lista das últimas DSPREST.
+
+![Emitir DSPREST](/images/nota-carioca-v2/guia-visual/guia-07.jpg)
+
+2. **Emitir DSPREST** O formulário é dividido em passos (Tomador, Serviço, Valores, Discriminação, RPS). À direita, um resumo dos valores. No topo, um aviso azul sobre a Nota Fiscal de Serviço Eletrônica nacional.
+
+![Envio vazio](/images/nota-carioca-v2/guia-visual/guia-08.jpg)
+
+3. **Envio vazio** [B1] O resumo de erros no topo recebe o foco e lista 4 pendências. Nenhum campo fica marcado em vermelho nem ligado ao resumo.
+
+![Escolher o tomador](/images/nota-carioca-v2/guia-visual/guia-09.jpg)
+
+4. **Escolher o tomador** A pessoa digita CPF, CNPJ ou apelido e o sistema mostra o tomador encontrado, com o botão para trocar.
+
+![Rascunho automático](/images/nota-carioca-v2/guia-visual/guia-10.jpg)
+
+5. **Rascunho automático** Ao voltar, o sistema avisa "Continuamos de onde você parou" e oferece "Descartar rascunho".
+
+![Descartar o rascunho](/images/nota-carioca-v2/guia-visual/guia-11.jpg)
+
+6. **Descartar o rascunho** Antes de apagar, abre uma confirmação: "O que você preencheu será apagado. Esta ação não pode ser desfeita."
+
+![Revisão](/images/nota-carioca-v2/guia-visual/guia-12.jpg)
+
+7. **Revisão** A tela "Confira antes de emitir" lembra que, depois de emitida, a DSPREST só se corrige por cancelamento ou substituição.
+
+![Revisão com tomador não aceito](/images/nota-carioca-v2/guia-visual/guia-13.jpg)
+
+8. **Revisão com tomador não aceito** [M2] O erro vermelho "Não é possível emissão com a indicação do Tomador do serviço" só aparece aqui, no fim, e não diz que o tomador deve ser removido.
+
+![Confirmação da emissão](/images/nota-carioca-v2/guia-visual/guia-14.jpg)
+
+9. **Confirmação da emissão** [M1] A janela diz que a emissão de DSPREST **não é permitida** para competências a partir de 01/05/2026. Mesmo assim, o botão Confirmar emite.
+
+![DSPREST emitida](/images/nota-carioca-v2/guia-visual/guia-15.jpg)
+
+10. **DSPREST emitida** [B2] Mostra número, código de verificação, "o que acontece agora" e o vencimento da guia, com botões para baixar PDF, imprimir e enviar por e-mail. O foco volta ao início da página.
+
+**Para quem testa:** M1 e M2 são os dois achados médios: as mensagens contradizem o resultado. O passo 10 é o fim do fluxo feliz.
+
+### 2.3 Contribuinte: consultar, cancelar e exportar notas
+
+**Quem:** contribuinte logado   **Objetivo:** achar uma DSPREST emitida, cancelá-la ou baixar a lista
+
+![Documentos Fiscais Emitidos](/images/nota-carioca-v2/guia-visual/guia-16.jpg)
+
+1. **Documentos Fiscais Emitidos** Filtros por prestador, período e ordem, e a lista com número, situação, tomador e valor. "Mostrando 1 a 5 de 5 registros."
+
+![Menu de ações da linha](/images/nota-carioca-v2/guia-visual/guia-17.jpg)
+
+2. **Menu de ações da linha** No fim de cada linha: Visualizar, Imprimir, Gerar PDF, Duplicar e Cancelar.
+
+![Cancelar: formulário](/images/nota-carioca-v2/guia-visual/guia-18.jpg)
+
+3. **Cancelar: formulário** Aviso amarelo em maiúsculas: o cancelamento é irreversível. Pede o motivo.
+
+![Cancelar sem motivo](/images/nota-carioca-v2/guia-visual/guia-19.jpg)
+
+4. **Cancelar sem motivo** [B3] A mensagem "Motivo não informado" aparece junto do campo, com borda vermelha. O foco, porém, fica no botão.
+
+![Confirmação do cancelamento](/images/nota-carioca-v2/guia-visual/guia-20.jpg)
+
+5. **Confirmação do cancelamento** Janela pergunta "Cancelar a DSPREST nº ...? Confirma o cancelamento desta Declaração de Serviços Prestados SEM SUBSTITUIÇÃO?" com os botões "Não cancelar" e "Cancelar DSPREST".
+
+![Cancelada com sucesso](/images/nota-carioca-v2/guia-visual/guia-21.jpg)
+
+6. **Cancelada com sucesso** [B2] Mensagem verde "A DSPREST foi cancelada com sucesso." e o botão Voltar. O foco vai para o início da página.
+
+![Exportar](/images/nota-carioca-v2/guia-visual/guia-22.jpg)
+
+7. **Exportar** O menu oferece Excel (CSV), TXT, XML, PDF da página atual e comparar com o CPF.
+
+![Depois de exportar](/images/nota-carioca-v2/guia-visual/guia-23.jpg)
+
+8. **Depois de exportar** [B8] O arquivo baixa em cerca de 2 s e a página não mostra nada. Falta uma frase de confirmação.
+
+![Minhas exportações](/images/nota-carioca-v2/guia-visual/guia-24.jpg)
+
+9. **Minhas exportações** Lista as exportações grandes (as pequenas baixam na hora). Vazia, explica quando uma exportação aparece ali.
+
+### 2.4 Contribuinte: falar com a Prefeitura
+
+**Quem:** contribuinte logado   **Objetivo:** ler as mensagens recebidas e enviar uma nova
+
+![Mensagens da Empresa](/images/nota-carioca-v2/guia-visual/guia-25.jpg)
+
+1. **Mensagens da Empresa** Abas Recebidas e Enviadas, com situação, assunto e data.
+
+![Escrever mensagem, sem preencher](/images/nota-carioca-v2/guia-visual/guia-26.jpg)
+
+2. **Escrever mensagem, sem preencher** [B7] Mensagens de erro vermelhas por campo, em texto claro. A categoria já vem preenchida com "Alerta".
+
+![Mensagem enviada](/images/nota-carioca-v2/guia-visual/guia-27.jpg)
+
+3. **Mensagem enviada** Confirma o envio em verde e diz que a resposta aparecerá em Mensagens, na caixa de recebidas.
+
+### 2.5 Contribuinte: acessibilidade e atalhos de teclado
+
+**Quem:** qualquer perfil   **Objetivo:** usar o site sem mouse, ou com ajustes visuais
+
+![Atalho "Ir para o conteúdo"](/images/nota-carioca-v2/guia-visual/guia-28.jpg)
+
+1. **Atalho "Ir para o conteúdo"** O primeiro Tab destaca o atalho no canto superior esquerdo. O foco visível apareceu em todos os 36 elementos testados.
+
+![Painel de acessibilidade](/images/nota-carioca-v2/guia-visual/guia-29.jpg)
+
+2. **Painel de acessibilidade** Contraste (claro, escuro, invertido), tamanho e fonte do texto, espaçamento e leitura. Só confirmei que abre e lista as opções; não testei cada uma.
+
+### 2.6 Tomador: denunciar um prestador
+
+**Quem:** quem contratou o serviço   **Objetivo:** registrar uma denúncia em 4 passos, com ou sem anexo
+
+![Início do tomador](/images/nota-carioca-v2/guia-visual/guia-30.jpg)
+
+1. **Início do tomador** Cartões de crédito do Sorteio Carioca e de números, e a lista das DSPREST recebidas.
+
+![Registro de Denúncias](/images/nota-carioca-v2/guia-visual/guia-31.jpg)
+
+2. **Registro de Denúncias** Explica o prazo (até 60 dias contados do dia seguinte ao da prestação) e os três motivos possíveis. Botão "Registrar denúncia".
+
+![Passo 1: CPF inválido](/images/nota-carioca-v2/guia-visual/guia-32.jpg)
+
+3. **Passo 1: CPF inválido** O campo fica vermelho, com "CPF/CNPJ inválido" embaixo. A máscara já aponta o erro.
+
+![Passo 1: prestador encontrado](/images/nota-carioca-v2/guia-visual/guia-33.jpg)
+
+4. **Passo 1: prestador encontrado** Mostra inscrição municipal, nome e endereço para a pessoa conferir se é o prestador certo.
+
+![Passo 2: motivo vazio](/images/nota-carioca-v2/guia-visual/guia-34.jpg)
+
+5. **Passo 2: motivo vazio** Sem escolher um dos três motivos, o erro aparece junto da opção.
+
+![Passo 3: dados adicionais](/images/nota-carioca-v2/guia-visual/guia-35.jpg)
+
+6. **Passo 3: dados adicionais** Valor do serviço, data da prestação e descrição detalhada.
+
+![Passo 3 vazio](/images/nota-carioca-v2/guia-visual/guia-36.jpg)
+
+7. **Passo 3 vazio** [B3] Cada campo traz a sua mensagem. O foco fica no botão, não no primeiro erro.
+
+![Passo 4: confirmação e anexos](/images/nota-carioca-v2/guia-visual/guia-37.jpg)
+
+8. **Passo 4: confirmação e anexos** Resumo de tudo o que foi informado e, embaixo, o anexo de arquivos (JPG, JPEG, PNG, BMP ou PDF, até 1 MB cada).
+
+![Anexo grande demais](/images/nota-carioca-v2/guia-visual/guia-38.jpg)
+
+9. **Anexo grande demais** A mensagem vermelha junto do campo diz o limite e o que fazer: "Escolha um arquivo de até 1 MB."
+
+![Anexo de tipo não aceito](/images/nota-carioca-v2/guia-visual/guia-39.jpg)
+
+10. **Anexo de tipo não aceito** Um arquivo de outro tipo (aqui, um executável) é recusado com a mensagem junto do campo.
+
+![Falha ao gravar o anexo](/images/nota-carioca-v2/guia-visual/guia-40.jpg)
+
+11. **Falha ao gravar o anexo** [B9] O ambiente local não tem onde guardar anexos. A mensagem é clara e os dados são mantidos, mas mostra "idCorrelacao", termo interno.
+
+![Denúncia registrada](/images/nota-carioca-v2/guia-visual/guia-40.jpg)
+
+12. **Denúncia registrada** Mensagem verde com o número da denúncia (nº 3, sem anexo) e a data.
+
+**Para quem testa:** o caminho feliz com anexo gravado não foi verificado, porque o ambiente local não grava anexos.
+
+### 2.7 Fiscal: consultar contribuintes
+
+**Quem:** servidor da Prefeitura   **Objetivo:** achar um contribuinte e ver a situação consolidada
+
+![Lista de Contribuintes, ao abrir](/images/nota-carioca-v2/guia-visual/guia-41.jpg)
+
+1. **Lista de Contribuintes, ao abrir** [B4] Filtros e uma lista vazia, sem nenhuma instrução. Há um filtro "Perfil Configurado: Sim" aplicado em silêncio.
+
+![Busca sem resultado](/images/nota-carioca-v2/guia-visual/guia-42.jpg)
+
+2. **Busca sem resultado** Depois de Consultar, o texto "Nenhum contribuinte encontrado com estes filtros" e o filtro aplicado ficam visíveis.
+
+![Consulta consolidada de serviços](/images/nota-carioca-v2/guia-visual/guia-43.jpg)
+
+3. **Consulta consolidada de serviços** Escolhe-se a análise e o período, e "Consultar" ou "Totalizar". Antes de consultar, a tela explica o que fazer.
+
+**Para quem testa:** o fiscal tem 89 rotas e só 3 telas foram capturadas. As ações que gravam (análise de cancelamento, resposta de mensagem) não foram testadas.
+
+## 3. No celular (375 px)
+
+As mesmas telas, em largura de celular. Em 375 px, 768 px e zoom de 200% e 400% não houve estouro de largura nas 22 telas testadas. Só as tabelas largas rolam por dentro do próprio quadro. O menu lateral vira uma barra de abas na parte de baixo.
+
+![Público: verificação](/images/nota-carioca-v2/guia-visual/guia-44.jpg)
+
+Público: verificação
+
+![Contribuinte: notas](/images/nota-carioca-v2/guia-visual/guia-45.jpg)
+
+Contribuinte: notas
+
+![Contribuinte: declarações](/images/nota-carioca-v2/guia-visual/guia-46.jpg)
+
+Contribuinte: declarações
+
+![Tomador: documentos](/images/nota-carioca-v2/guia-visual/guia-47.jpg)
+
+Tomador: documentos
+
+![Fiscal: início](/images/nota-carioca-v2/guia-visual/guia-48.jpg)
+
+Fiscal: início
+
+**Atenção ([B11]).** Os botões flutuantes de acessibilidade e de Libras ficam sobre o conteúdo, junto com a barra de abas, em 375 px. Veja a colagem abaixo.
+
+![Montagem 375](/images/nota-carioca-v2/guia-visual/guia-49.jpg)
+
+Montagem das telas em 375 px. Binários de 04/12, não a main de 10/12.
+
+## 4. O que funciona bem e vale manter
+
+| Ponto forte | Onde se vê |
+|---|---|
+| Mensagens de validação em português, que dizem o que fazer | Verificação pública, anexos ("Escolha um arquivo de até 1 MB"), cancelamento ("Motivo não informado") |
+| Confirmação antes de ações sem volta | Descartar rascunho, cancelar DSPREST, registrar denúncia |
+| Rascunho automático com aviso claro | Emissão: "Continuamos de onde você parou" |
+| Máscaras que apontam o erro na hora | CPF/CNPJ inválido na denúncia e na emissão; valor em centavos |
+| Resultado da emissão completo | Número, código de verificação, "o que acontece agora" e vencimento da guia |
+| Teclado e foco | Atalho para o conteúdo e foco visível em 36 de 36 elementos; diálogos prendem o foco e fecham com Esc |
+| Responsivo | Sem estouro de largura; menu vira barra de abas no celular |
+| Velocidade | Telas carregam entre 0,6 e 1,6 s (um pico de 4,2 s em carga fria, não repetido) |
+
+## 5. Pontos de atenção
+
+Os 13 achados do teste de UX, com a tela onde cada um aparece. Média = contradiz o que o sistema faz. Baixa = atrapalha ou confunde, mas não bloqueia.
+
+| Código | Tela | Onde | O que acontece | Esperado |
+|---|---|---|---|---|
+| **M1** Média | ![Tela do achado M1](/images/nota-carioca-v2/guia-visual/guia-14.jpg) | Emitir DSPREST | A janela de confirmação diz que a emissão não é permitida a partir de 01/05/2026, e a DSPREST é emitida normalmente. | Fazer o aviso condizer com o resultado, ou dizer "você pode continuar". |
+| **M2** Média | ![Tela do achado M2](/images/nota-carioca-v2/guia-visual/guia-13.jpg) | Emitir DSPREST | O erro de tomador só aparece na revisão e não diz o que fazer. Antes, a tela dizia que sem tomador não há crédito. | Avisar na hora de escolher o tomador, ou dizer "remova o tomador". A regra pode depender do tipo de contribuinte (testei só PF). |
+| **B1** Baixa | ![Tela do achado B1](/images/nota-carioca-v2/guia-visual/guia-08.jpg) | Emitir DSPREST | Os erros ficam só no resumo do topo: nenhum campo é marcado nem tem `aria-invalid`. | Marcar os campos e ligá-los ao resumo (o cancelamento já faz assim). |
+| **B2** Baixa | ![Tela do achado B2](/images/nota-carioca-v2/guia-visual/guia-15.jpg) | Emitir e cancelar | Depois de confirmar a emissão ou o cancelamento, o foco vai para o `<body>`. Quem usa teclado volta ao início, sem anúncio do resultado. | Mover o foco para o título ou a mensagem de sucesso. |
+| **B3** Baixa | ![Tela do achado B3](/images/nota-carioca-v2/guia-visual/guia-19.jpg) | Cancelamento e denúncia | Com erro de validação, o foco fica no botão e não no primeiro campo com erro. | Focar o primeiro campo com erro. |
+| **B4** Baixa | ![Tela do achado B4](/images/nota-carioca-v2/guia-visual/guia-41.jpg) | Fiscal | A lista abre em branco, sem instrução, com um filtro aplicado em silêncio. | Texto de orientação e filtro visível desde o início. |
+| **B5** Baixa | sem print | Fiscal: Sorteio | "Consulta de premiados" tem o mesmo título e `<h1>` de "Participantes". | Título próprio. |
+| **B6** Baixa | sem print | Vários | Títulos da aba que não batem com a tela (detalhe do tomador, cancelamento, 5 páginas de mensagens). WCAG 2.4.2. | Título da aba igual ao da tela. |
+| **B7** Baixa | ![Tela do achado B7](/images/nota-carioca-v2/guia-visual/guia-26.jpg) | Mensagens | A categoria já vem como "Alerta"; quem não mexe envia como Alerta. | Começar em "Selecione". |
+| **B8** Baixa | ![Tela do achado B8](/images/nota-carioca-v2/guia-visual/guia-23.jpg) | Exportar CSV | O arquivo baixa sem nenhuma confirmação na página. "Ver 3.0" é termo do legado sem explicação. | Frase de confirmação e rótulo claro. |
+| **B9** Baixa | ![Tela do achado B9](/images/nota-carioca-v2/guia-visual/guia-40.jpg) | Denúncia | O erro mostra `idCorrelacao`, termo interno. O diálogo repete a mesma frase no título e no corpo. A data aceita 31/02 até o envio. | Trocar o termo, tirar a repetição, validar a data na hora. |
+| **B10** Baixa | sem print | Emitir DSPREST | A revisão abre com breadcrumb e rotas diferentes conforme haja rascunho (1 vez, não estável). | Uma só rota e um só texto. |
+| **B11** Baixa | ![Tela do achado B11](/images/nota-carioca-v2/guia-visual/guia-49.jpg) | Celular | Os botões flutuantes cobrem conteúdo em 375 px. | Recolher os botões ou subir a barra de abas. |
+
+Não reproduzidos ou descartados: um 404 de recurso no console da primeira tela de cada perfil (sem falha visível); botões "sem nome" em `/ajuda` e `/tomador/documentos` (falso positivo); contraste dos cartões em degradê (legível na captura, falso positivo).
+
+## 6. E o legado?
+
+Não há prints do legado: ele não foi executado, só lido. Do que o código mostra (fonte: documento técnico "Nota Carioca: do legado à v2"), a mudança de experiência é esta. Itens marcados *inferido* vêm da leitura do código, sem ver a tela.
+
+| Legado (ASP.NET WebForms) | v2 (Next.js) |
+|---|---|
+| 415 páginas `.aspx`, uma por tela | 360 telas por perfil (contribuinte, fiscal, tomador, público) |
+| Formulários que recarregam a página inteira a cada ação (*inferido*) | Formulário em passos, com rascunho automático |
+| Navegação por menu do perfil | Menu lateral por perfil, busca "Buscar no menu" e barra de abas no celular |
+| Textos de validação e rótulos do legado | Mantidos quando o usuário já os conhece (regra do projeto); mensagens novas em português claro |
+| Acessibilidade: não verificada | Atalho para o conteúdo, foco visível, painel de contraste e tamanho, Libras |
+
+Para um comparativo real lado a lado, falta rodar o legado em ambiente de teste e capturar as mesmas jornadas. Isso não foi feito.
+
+## 7. O que não foi coberto
+
+- **Leitor de tela de verdade.** Só os nomes acessíveis (rótulos e `aria`) foram vistos.
+
+- **Firefox e Safari.** Só Chrome.
+
+- **Anexo gravado na denúncia.** O ambiente local não guarda anexos.
+
+- **Ações do fiscal que gravam** (análise de cancelamento, resposta de mensagem) e as telas de remessa, DIRF e sorteio com dados.
+
+- **Estados de carregando e de erro de rede.** Nada ficou lento o bastante.
+
+- **Libras e as opções de fonte do painel.** Só confirmei que o painel abre.
+
+- **PDF e impressão.** Só conferi que o link existe.
+
+- **Versão testada.** Binários de 04/12 (migration `20261202185827`), sem SHA. A main de 10/12 pode ter mudado telas.
+
+- **Dados reais.** Tudo sintético.
+
+Fontes: [Teste de UX, 13/12/2026](/nota-carioca-v2/relatorios/teste-de-ux) e as capturas dele.
+
+.

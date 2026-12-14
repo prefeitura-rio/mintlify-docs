@@ -1,0 +1,130 @@
+---
+title: "Teste de estresse local, 13/12/2026"
+description: "Resultado do teste de estresse local da v2, por degrau de carga."
+---
+
+**Aviso:** número local não vale como produção (VM Docker com 2 vCPU, 2 GB, no Mac). Serve para comparar e achar gargalo. Teste **parcial**, com volume reduzido e degraus curtos; o SOAP em lote não rodou e os anexos usaram simulador de armazenamento.
+
+## Resumo
+1. **Achado principal (defeito):** com **25 pedidos simultâneos** de exportação assíncrona (`/v1/fiscal/documentos/papeis/tomador/exportacao`), a API **travou**: 150 de 150 pedidos estouraram o tempo de 20 s. Com até 16 em paralelo funcionou (150 de 150 com 202). O dump de goroutines mostra pedidos segurando conexão do pool (`ChavesPapel`, em fluxo) enquanto esperam outra para gravar a tarefa na fila (`EmTransacao`). O pool padrão é de 10 conexões (`maxConexoesPadrao`). Parece **impasse de pool**; é hipótese, não provei a causa no código. Sem timeout do cliente, os pedidos ficaram presos por mais de 9 min; com o cliente desistindo, a API voltou ao normal.
+2. Listagem de emitidas (CG-03, 800 mil notas, cursor): p95 89 ms com 5 usuários e mediana de **574 ms com 25** (meta 500). Gargalo: CPU do Postgres na VM de 2 vCPU. Recupera sozinha.
+3. Emissão de NFS-e (CG-02): rápida e **sem duplicata** (idempotência conferida em mais de 5.000 reenvios com a mesma chave). Ponto de quebra por volta de **100 usuários** (p95 mediana 639 ms), todas as emissões na mesma inscrição.
+4. Fila do worker (CG-06): 1.000 tarefas enfileiradas e **todas concluídas**, em ~185 s, sem tarefa perdida. Soak (4 min) e pico de 3x: sem degradação, p95 abaixo de 100 ms.
+5. Anexos (CG-08, com simulador local do armazenamento): limites respeitados e 280 de 280 envios de até 2,7 MB aceitos. Limite de taxa da verificação pública funciona (20 de rajada, depois 1 a cada 3 s), mas é **por origem**. **SOAP em lote (CG-07) não é testável sem mudar código** (só existe identificação sem certificado).
+
+## Ambiente e versão
+- Commit do repositório: `ca49e3b2` (2026-11-26), branch `teste/dbteste-file-copy`, com 40 arquivos alterados não commitados (de outro trabalho).
+- **Os binários testados** (`api`, `worker`, `migrate` em `/Volumes/Macintonsh-ACM/nc-teste/varredura-0412/run/`) foram compilados por outra sessão. **Não verifiquei** de qual commit vieram, então não afirmo que incluem a NOTA-507 no estado atual.
+- Mac16,12 (Apple M4, 16 GB, macOS 26.6.2). k6 v2.1.0, Go 1.26.5, Docker 29.8.1, Postgres 17.12 (`postgres:17`, 1,5 GB, `shared_buffers` 256 MB, `max_connections` 200, `pg_stat_statements`).
+- Colima: 2 CPUs, 2 GiB. Stack própria: banco `nc-estresse-pg` (porta 55433), API na 8081, worker na 8082. O banco e a stack do teste de UX não foram tocados; só reaproveitei o emissor OIDC local (8900) para obter tokens.
+- Dados: demo + 800.000 notas sintéticas clonadas das linhas-modelo do demo (400 mil na inscrição 99010001 e 100 mil em cada uma de outras quatro), em `volume.sql`. **Volume de produção não foi atingido** (reduzido pela memória/swap). Sem dados reais.
+
+## Resultados (cada degrau: 45 s, usuários fixos, 0,5 s de pausa entre iterações)
+CG-03 lista de emitidas (fiscal, inscrição 99010001, janela de 3 meses, ~22,7 mil notas, páginas de 50 até 20 páginas em profundidade por iteração):
+
+| Usuários | p50 | p95 | p99 | req/s | erro |
+|---|---|---|---|---|---|
+| 5 (linha de base) | 36 ms | 89 ms | 163 ms | 74 | 0% |
+| 25 (3 rodadas) | 248 a 298 ms | 382 / 574 / 661 ms (mediana 574) | 499 a 1219 ms | 68 a 89 | 0% |
+| 50 | 524 ms | 1243 ms | 1482 ms | 80 | 0% |
+| 100 | 1034 ms | 1574 ms | 1949 ms | 95 | 0% |
+| 100 (rodada de recuperação) | 565 ms | 974 ms | 1265 ms | 153 | 0% |
+| 5 depois do 100 | 34 ms | 85 ms | 132 ms | 76 | 0% |
+
+Nota: o degrau de 50 e o de 100 rodaram uma vez (a mediana de 3 rodadas só foi feita no de 25, o ponto de quebra). A rodada de 100 de recuperação (153 req/s) difere muito da primeira (95 req/s): há variação grande entre rodadas, então trate os números como ordem de grandeza.
+Também rodou uma escada contínua de 5, 10, 25 e 50 usuários (7 min, 25 mil requisições, 0 erros): p95 agregado 818 ms.
+
+Outros:
+
+| Cenário | Resultado |
+|---|---|
+| CG-04 consulta pública, rota `desafio` (5, 25, 100 usuários) | p95 1 a 5 ms, até 199 req/s, 0 erros. Esta rota não tem limite. |
+| CG-04b conferência pública válida, mesma origem | 20 aceitas, depois recusadas com 404 `nao_confere` (o contrato não usa 429). Após 10 s parado: 3 aceitas. |
+| CG-09 mistura 70/30 (25 usuários, 45 s) | p95 174 ms. Os 1,8% de erro são 403 da minha conta de teste na rota de emissão (erro do meu script, não da API). **Não vale como mistura real.** |
+
+## Segunda rodada: cenários que faltavam (mesma stack própria, 30 a 45 s por degrau)
+| Cenário | Resultado |
+|---|---|
+| CG-02 emissão (conta 529.982.247-xx, inscrição 99000001, uma nota nova por iteração; a cada 5, reenvio da mesma chave) | 3 usuários: p95 48 ms; 5: 43; 10: 60; 25: 68 (90 req/s); 50: 60 ms (185 req/s); **100: p95 270 / 639 / 864 ms** nas 3 rodadas (mediana 639; 167 a 272 req/s). 0% de falha em todos. **0 duplicatas**; 1 reenvio com a mesma chave devolve 200 e o mesmo número. O tempo piora a cada rodada de 100 (a tabela cresceu de 3,9 mil para 24,6 mil notas na inscrição; a numeração da inscrição serializa as emissões; não separei as duas causas). |
+| CG-05 exportação assíncrona: 5 ao mesmo tempo (22.706 notas cada, CSV de ~10 MB) | Worker terminou as 5 em ~40 s. Uma sozinha: 2 s. **Durante as exportações, a listagem (5 usuários) foi de p95 89 ms para 1.075 ms (p99 1,8 s):** a API não cai, mas fica lenta porque dividem o mesmo Postgres. |
+| CG-05b 25 pedidos de exportação em paralelo | **Travou** (150 de 150 sem resposta em 20 s; ver resumo). 8, 10, 12 e 16 em paralelo: tudo 202, rápido (150 pedidos em 14 s com 16). |
+| CG-06 fila: 1.000 exportações pequenas (~1.000 notas), 12 pedidos em paralelo | 1.000 de 1.000 aceitas (202) em 131 s; todas concluídas 54 s depois (total ~185 s); tabela de tarefas com 1.493 ids distintos, nenhum falho. **Não verifiquei** se alguma tarefa rodou duas vezes (só olhei contagem por situação). |
+| CG-09 soak curto: 4 min, 8 usuários, 70% listagem / 20% emissão / 10% pública | p50 35, **p95 79**, p99 98 ms, 0% de falha. Conexões ao banco estáveis (4); swap do Mac sem crescimento. Só 4 min: **não prova** ausência de vazamento em 30 min. |
+| CG-10 pico: 8 usuários, 3x (24) por 2 min, volta a 8 por 2,5 min | p95 por janela de 30 s: 55 a 100 ms no pico e 64 a 90 ms depois; **voltou ao normal imediatamente**, 0% de falha. A carga era leve para o banco (mistura sem páginas profundas). |
+| CG-07 SOAP ABRASF em lote | **Não testado, e não é viável sem mudar código.** O WSDL e as operações respondem com XML ABRASF, mas toda operação devolve `E973 Certificado não informado.`: no código da API só existe a identificação `SemCertificado` (`soap.NovoServico` é montado sem `Remetentes`), então **nenhum certificado**, nem de teste, é aceito. O corpo do pedido usa o elemento `<Operação>Request` com `inputXML`. Nada foi simulado. **Revisão (pedido de aceitar certificado de teste numa cópia):** lendo o código, o certificado não é o único bloqueio. `soap.NovoServico(soap.Opcoes{Logger: ...})` em `cmd/api/rotas_soap.go` não registra nenhum `Executores`, então toda operação do `WSNacional` cai no `ExecutorEsqueleto`, que devolve `ErrNaoImplementado` (HTTP 501), mesmo com certificado válido. O patch mínimo não é trocar a validação da cadeia ICP: seria escrever o executor de `RecepcionarLoteRps`/`GerarNfse` e ligá-lo ao `internal/nfse/lote`. Isso é código novo meu e mediria o que eu escrevi, não a v2. **Não feito.** Um patch só de certificado mediria apenas o esqueleto (tamanho e XSD) devolvendo 501, sem carga de emissão. Fica para quando a entrega dos executores existir. |
+| CG-08 denúncia com anexos (reclamante 90000000337) | **Simulador usado:** servidor HTTP mínimo em Python (`gcs_falso.py`, na minha pasta) imitando só as duas chamadas que a API faz no Cloud Storage (upload simples com `ifGenerationMatch=0` e leitura `alt=media`), gravando em disco local, apontado por `NOTA_OBJETOS_URL`/`NOTA_OBJETOS_BUCKET` (a API aceita http só em loopback). Limites conferidos (todos 422, nada gravado): arquivo de 1,07 MB (máx. 1.024 KB), 4 arquivos somando 3,3 MB (máx. 3.072 KB), conteúdo que não é PNG, 6 anexos (máx. 5). Carga com 3 anexos de ~0,9 MB (2,7 MB por pedido): 3 em paralelo × 30 pedidos, 10 × 100 e 30 × 150: **280 de 280 com 201, 0 erros**; mediana e p95 de ~15 e 22 ms, ~66 e 78 ms, ~208 e 241 ms; 3 objetos por pedido, sem perda; o disco do simulador chegou a 742 MB. Observação: 10 pedidos **idênticos** ao mesmo tempo (mesmo prestador) gravaram os 10 (201); o contrato diz que "duas gravações iguais ao mesmo tempo gravam uma só". **Não confirmei se é defeito** (não sei se tipo 1 sem nota conta como "igual"). |
+
+**Limite da conclusão (CG-08):** o armazenamento foi um simulador local em disco, sem rede, sem latência, sem cota e sem autenticação do Cloud Storage. O número mostra o custo da API (validação e gravação no Postgres), **não** o do GCS real.
+
+Contas usadas: fiscal `111.444.777-xx` (listagem e exportação), contribuinte `529.982.247-xx` (emissão). O tomador `90010000372`, dono das 400 mil notas clonadas, não tem conta no demo (403), então a exportação foi pela rota do fiscal.
+
+## Observações do banco
+- Consulta mais cara: a de totais do resumo (`count(*)` com `CASE` sobre guias), **~120 ms por chamada**, uma por listagem (só na primeira página). Roda sobre as ~22,7 mil notas do filtro. É candidata a cache ou a agregado.
+- A consulta de cada página custa ~3 a 4 ms. Auditoria e sessão: ~0,1 ms, mas uma gravação de auditoria por requisição (25 mil no teste).
+- Não analisei os planos (`EXPLAIN`). **Não verifiquei** se há consulta sem índice.
+
+## Recuperação e vazamento
+- Recupera sozinha: sim (p95 85 ms contra 89 ms de linha de base).
+- Conexões ao Postgres: máximo 12 o tempo todo, sem crescimento.
+- Memória da API: **não verificado** (meu amostrador pegou o processo errado). O swap do Mac não cresceu (10,5 a 10,8 GB, até caiu). A guarda de memória e de swap nunca disparou.
+
+## NÃO testado
+SOAP ABRASF em lote (CG-07), pelo motivo acima (no CG-08 só simulador de armazenamento); login/sessão com Keycloak real (só o emissor local); soak de 30 min (só 4 min); volume de produção completo (só 800 mil notas, concentradas em 5 inscrições e 1 tomador); `EXPLAIN` das consultas; memória da API e do worker (meu amostrador pegou o processo errado); tarefa executada em duplicidade; repetição de 3 vezes nos degraus de 50 e 100 da listagem e no CG-05; SISGEN.
+
+## Efeitos e pendências
+- Durante o teste, meu banco dividiu os 2 vCPU da VM com o banco da UX. Pode ter atrasado o teste de UX.
+- A pedido, desinstalei o Creative Cloud e o Photoshop 2027 e fechei o Figma para tentar liberar memória, fora do escopo do teste; o swap não mudou. Sobras da Adobe continuam na máquina.
+- Deixei parados: API e worker de estresse e o contêiner `nc-estresse-pg` (parado, não removido, com os dados; ocupa disco). Recomendação: reexecutar o CG-05b depois de corrigir o impasse; ele é o único achado que parece defeito de código. O `nc-qa-pg` e o colima seguem como encontrei.
+- Sobra na minha pasta `objetos-simulado/` (742 MB de anexos sintéticos; não consegui apagar, o bloqueio de segurança recusou o `rm`; pode apagar). Scripts e resultados brutos: `~/Documents/iplan/nota-carioca-estresse/` (`cg.js`, `passos.sh`, `guarda.sh`, `limite_taxa.py`, `volume.sql`, `resultados/`).
+
+## Reteste na main de 10/12
+
+**Código testado:** `206b127f6e7a86f21d5bd719e7fb80b17fe36646` (21:08 UTC de 10/12, "docs(credito)… NOTA-1447"), que **é a ponta atual da `origin/main`** (conferida com `git ls-remote` em 13/12). Clone raso em `/Volumes/Macintonsh-ACM/nc-teste/main-1210/`, só leitura; o repositório local não foi tocado. Compilado com Go 1.26.5, sem `-race`: `migrate` 13 s, `api` 27 s, `worker` ~13 s (cache quente), uma compilação por vez, swap estável (~12 GB de 13 GB usados antes e depois). Binários em `nota-carioca-estresse/bin1210/`.
+Mesma máquina, mesmo k6, mesma stack própria (`nc-estresse-pg` 1,5 GB, API 8081, worker 8082, emissor OIDC local). **Banco refeito do zero** com as migrations da main nova (195 aplicadas, versão 20261210030436), carga de demonstração e o mesmo `volume.sql` (o esquema não mudou: 801.128 notas). Isso difere da primeira rodada, em que o banco foi sendo usado e crescendo; parte da melhoria pode vir daí (banco "limpo", sem inchaço) e não só do código. Não separei os dois efeitos.
+
+### Antes e depois
+| Cenário | Antes (`ca49e3b2`, 26/11) | Depois (`206b127f`, 10/12) |
+|---|---|---|
+| **Exportação assíncrona, 150 pedidos em paralelo** | 25 em paralelo: **travou** (150 de 150 sem resposta em 20 s). Até 16: tudo 202. | **Continua travando, e mais cedo.** 8 em paralelo: 150 de 150 com 202. **12: 144 de 150 sem resposta (6 com 202). 16: igual (144/6). 25: 150 de 150 sem resposta.** Em todos os casos a API voltou a responder `/ready` 200 em até ~15 s depois que os clientes saíram. `/ready` chegou a dar 503 (postgres "falha") durante a trava. Nos logs: `gravar o evento de auditoria … context canceled` e as 10 conexões do pool em "active/Client", o mesmo padrão de antes. **Não corrigido.** |
+| Listagem CG-03, 5 usuários | p95 89 ms, 74 req/s | p95 **41 ms**, 97 req/s |
+| Listagem CG-03, 25 usuários | p95 382 / 574 / 661 ms (mediana 574), 68 a 89 req/s | p95 **188 ms**, p50 117 ms, 171 req/s |
+| Listagem CG-03, 50 usuários | p95 1.243 ms, p50 524 ms, 80 req/s | p95 **371 ms**, p50 255 ms, 173 req/s |
+| Emissão REST CG-02, 5 usuários | p95 43 ms | p95 58 ms (445 notas, 0 falha) |
+| Emissão REST CG-02, 50 usuários | p95 60 ms, 185 req/s | p95 45 ms, 186 req/s (0 falha) |
+| Emissão REST CG-02, 100 usuários | p95 270 / 639 / 864 ms (mediana 639), 167 a 272 req/s | p95 **219 ms**, p99 414 ms, 297 req/s, 0 falha (uma rodada) |
+| Idempotência (reenvio com a mesma chave) | 0 duplicatas em mais de 5.000 reenvios | 0 duplicatas (950 + 1.520 + 90 reenvios) |
+| Fila CG-06: 1.000 exportações pequenas | 12 em paralelo; enfileirou em 131 s; tudo concluído em ~185 s | **8 em paralelo** (12 trava, ver acima); 1.000 de 1.000 com 202 em 14 s; tudo concluído em ~35 s. Total de 1.162 tarefas, 1.162 chaves distintas, **tentativa máxima = 1, nenhuma com erro: sem execução repetida** (isto era "não verificado" antes). |
+| SOAP em lote CG-07 | Não testado (E973 em toda operação, sem executor) | **Testado** (ver abaixo) |
+
+Leitura: a listagem e a fila melhoraram bastante; a emissão REST é igual ou melhor; **o defeito principal (trava do pool com exportações simultâneas) continua e o limite subiu de 25 para algo entre 8 e 12**. O número exato de corte não é firme (testei 8, 12, 16 e 25, uma vez cada, sem repetir), mas a existência da trava é.
+
+### CG-07: SOAP ABRASF `GerarNfse`
+**O que mudou na main:** `rotas_soap.go` agora registra executores (RecepcionarLoteRps, GerarNfse, consultas, CancelarNfse) e identifica o remetente pelo certificado repassado pelo gateway (cabeçalho `Client-Cert`, RFC 9440) com validação ICP-Brasil. **Não precisei mudar nenhum código**: a própria API aceita uma cadeia de teste por variável de ambiente (`NOTA_SOAP_ICP_RAIZES_TESTE`, recusada com `NOTA_AMBIENTE=producao`) e `NOTA_SOAP_CERTIFICADO_PROXIES=127.0.0.1`. Binário testado é o oficial, sem cópia modificada.
+**O que foi simulado (limita a conclusão):**
+- Cadeia ICP **sintética** (raiz, AC e e-CNPJ do CNPJ de demonstração `90000001000129`, com o otherName 2.16.76.1.3.3), gerada por um programa meu (`cadeia/main.go`, só biblioteca padrão). Chaves RSA geradas na hora; nada real.
+- A CRL da AC foi servida por um `python3 -m http.server` local na porta 9300.
+- O "gateway" é o próprio k6/curl enviando `Client-Cert` e `Client-Cert-Chain` de 127.0.0.1. **A validação ICP-Brasil real (cadeia oficial, OCSP/CRL de produção, certificado A1/A3 verdadeiro) não foi exercitada.** O custo medido da validação é o de uma cadeia de 2 níveis com CRL local, com cache por impressão digital: provavelmente menor que o de produção.
+- RPS **sem assinatura XML-DSig** (o `GerarNfse` aceita RPS sem assinatura; o código aceita sem assinante). Logo **o custo de verificar assinatura de RPS não entrou** e é o mais pesado em lotes assinados.
+- **Só `GerarNfse`** (1 RPS por chamada). **Não testei `RecepcionarLoteRps` (lote de verdade), consultas nem cancelamento.** O "lote" aqui é só volume de chamadas, não um lote ABRASF com vários RPS.
+- A regra E162 recusa pelo WS RPS com prestação a partir de 01/01/2026 (comportamento do legado); por isso usei `DataEmissao` 2025-12-10 em todos os RPS. Todas as notas caem na mesma inscrição (99000002).
+
+| Usuários (30 s) | p50 | p95 | req/s | Falha | Notas geradas | Reenvios do mesmo RPS sem nova nota |
+|---|---|---|---|---|---|---|
+| 1 | 11 ms | 27 ms | 78 | 0% | 1.296 | 259 de 259 |
+| 5 | 81 ms | 210 ms | 56 | 0% | 1.394 | 276 de 276 |
+| 25 (rodada 1) | — | — | — | **90%** | 1.004 | ver abaixo |
+| 25 (rodada 2) | 401 ms | 839 ms | 55 | 0% | 1.405 | 271 de 271 |
+| 50 | 909 ms | 1.390 ms | 54 | 0% | 1.408 | 255 de 255 |
+
+- **Teto de ~55 req/s** (uma nota por chamada) com a mesma inscrição, e o tempo cresce com os usuários (p50 de 11 para 909 ms) sem ganhar vazão. O gargalo no `pg_stat_statements` é o `UPDATE nfse.numeracao SET ultima_nota_fiscal = ultima_nota_fiscal + 1 WHERE inscricao = $1`: 185 ms em média, é espera de trava de linha (a numeração é sequencial por inscrição e a transação do SOAP segura a trava até o fim). A emissão REST na mesma situação passa de 290 req/s, então o SOAP segura a trava por mais tempo dentro da transação. Hipótese de leitura do código não conferida; **a medida é a espera de 185 ms**.
+- **Sem notas duplicadas:** 5.107 notas na inscrição, 5.107 números de RPS distintos. (Na rodada 1 de 25, o k6 contou 4 "duplicatas" = reenvio que devolveu `CompNfse`; no banco não há linha repetida, então é resposta repetida da mesma nota, não nota nova. Não conferi o conteúdo dessas 4 respostas.)
+- **Rodada 1 com 25 usuários: o Postgres foi morto.** O log do container diz `server process (PID 111) was terminated by signal 9: Killed`, `OOMKilled=true` (limite do container: 1,5 GB), seguido de recuperação automática (cerca de 7 s). Durante e depois, a API devolveu `unexpected EOF … conn closed` e 90% das chamadas falharam naquele degrau. **Não reproduziu** na rodada 2 de 25 nem no degrau de 50 (a memória do container ficou em 1,04 a 1,06 GB de 1,465 GB, estável). Causa não confirmada; o limite de 1,5 GB do meu container de teste é parte plausível da causa, então **não afirmo que seja defeito da v2**. Mas, se a API perder a conexão, o pool se recuperou sozinho em seguida (o degrau de 50 depois da queda correu normal).
+
+### Resumo do reteste (3 linhas)
+1. Trava das exportações simultâneas: **continua** (limite caiu para algo entre 8 e 12 em paralelo).
+2. Listagem e fila de tarefas: **bem melhores** (p95 574 → 188 ms com 25 usuários; fila de 185 → 35 s), em banco novo; emissão REST igual ou melhor, sem duplicatas.
+3. SOAP `GerarNfse` agora existe e funciona com certificado de teste: ~55 req/s por inscrição, gargalo na numeração; sem verificar assinatura de RPS nem lote real.
+
+### O que NÃO foi testado no reteste
+`RecepcionarLoteRps` com lote de vários RPS e RPS assinado; consultas e cancelamento por SOAP; validação ICP real; mais de uma inscrição no SOAP; soak; repetição de 3 vezes dos degraus; memória da API e do worker (continua sem amostrar o processo certo); exportação de 150 pedidos para outras rotas; confirmação se o corte da trava é 9, 10 ou 11.
+Pastas e arquivos novos: `nota-carioca-estresse/bin1210/`, `cadeia/`, `soap.js`, `soap1.sh`, `resultados/*1210*`.

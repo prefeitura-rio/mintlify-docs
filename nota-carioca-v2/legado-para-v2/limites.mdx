@@ -1,0 +1,13 @@
+---
+title: "Limites do documento"
+description: "O que foi lido, inferido e não verificado."
+---
+
+- **Lido no código ou nos arquivos do repositório:** `AGENTS.md`, ADRs, catálogo de correções (380 arquivos), especificações de paridade e entregas (505), contratos OpenAPI, lista de páginas do frontend e `menu-das-areas.ts`, cobertura gerada pelo `tools/paridade` (rodado só para ler arquivos), contagens de arquivos do legado e do inventário do Oracle (CSV de metadados).
+- **Inferido:** a correspondência entre telas do legado e rotas da v2 quando se apoia no nome do arquivo ou no texto da especificação; o status "portado" ou "parcial" quando vem das entregas e da cobertura, sem abrir o código Go regra a regra; hospedagem do legado em produção. Cada caso está marcado "inferido" na linha.
+- **Não verificado:** o comportamento real de qualquer das duas aplicações (nada foi executado: nem o legado, nem a v2); textos de mensagens na tela da v2; os números de linha do legado citados pelas especificações (foram conferidos por amostra, não um a um); a relação entre rotas do contrato e o que está implantado no staging; integrações externas (ADN, FISS, SICAD) em ambiente real; o Oracle de produção (nenhuma consulta foi feita); metas de desempenho.
+- **Prints da v2 (seção 3.4).** Reaproveitados das capturas da sessão de UX, tiradas na stack local de 04/12, que roda binários de 04/12 e não a `main` de 10/12 usada no resto do documento; cada legenda diz isso. Cobrem entrada, início do contribuinte, emissão, lista de notas, denúncia e uma tela do fiscal; as demais telas estão descritas só por rota e menu. Não há prints do legado (não foi executado).
+- **Versão da v2 usada.** A cópia da `origin/main` de 10/12/2026 (`206b127f`). A branch local de trabalho está 783 commits atrás e não foi usada. Se a `main` avançar, as contagens mudam.
+- **Conflitos entre documento e código.** Vale o código e o contrato, e depois a cobertura gerada, porque o `Estado` e a seção 11 das especificações são congelados à mão e ficaram atrás das entregas (exemplos na seção 4). Para o legado, vale o comportamento de produção sobre FSD e ADR, como diz a política de paridade.
+- **Delegação.** A leitura por domínio foi feita por cinco agentes sobre as mesmas fontes, com a mesma ordem de verificação; as tabelas foram montadas sem reescrita. Erros de leitura, se houver, estão nas linhas marcadas "inferido" ou "não verificado".
+- **Dados.** Sem dados pessoais reais, sem valores de segredo. Documentos de teste (CPF/CNPJ) citados nas fontes são sintéticos.

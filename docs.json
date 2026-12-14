@@ -115,6 +115,51 @@
         ]
       },
       {
+        "tab": "Nota Carioca v2",
+        "groups": [
+          {
+            "group": "Visão Geral",
+            "pages": [
+              "nota-carioca-v2/overview"
+            ]
+          },
+          {
+            "group": "Legado para v2",
+            "pages": [
+              "nota-carioca-v2/legado-para-v2/resumo",
+              "nota-carioca-v2/legado-para-v2/o-que-mudou",
+              "nota-carioca-v2/legado-para-v2/perfis-e-areas",
+              "nota-carioca-v2/legado-para-v2/mapa-por-dominio",
+              "nota-carioca-v2/legado-para-v2/jornadas",
+              "nota-carioca-v2/legado-para-v2/telas",
+              "nota-carioca-v2/legado-para-v2/lacunas",
+              "nota-carioca-v2/legado-para-v2/limites"
+            ]
+          },
+          {
+            "group": "Relatórios e Planos de Teste",
+            "pages": [
+              "nota-carioca-v2/relatorios/teste-de-ux",
+              "nota-carioca-v2/relatorios/guia-visual-das-jornadas",
+              "nota-carioca-v2/relatorios/teste-de-estresse"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "SISGEN v2",
+        "groups": [
+          {
+            "group": "QA",
+            "pages": [
+              "sisgen-v2/overview",
+              "sisgen-v2/relatorio-qa-ux-2026-12-08",
+              "sisgen-v2/plano-de-teste-dos-perfis"
+            ]
+          }
+        ]
+      },
+      {
         "tab": "API Reference",
         "groups": [
           {

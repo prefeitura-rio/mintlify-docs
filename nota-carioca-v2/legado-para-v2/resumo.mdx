@@ -1,0 +1,28 @@
+---
+title: "Resumo do legado e da v2"
+description: "O que mudou em uma tabela, tamanho da entrega e como ler."
+---
+
+**O legado.** O Nota Carioca em produção é um sistema VB.NET 4.7.2 com ASP.NET WebForms e serviços ASMX/SOAP, sobre Oracle 19c, com regras de negócio espalhadas em telas, classes Active Record e objetos PL/SQL. O repositório tem 415 telas `.aspx`, 198 controles `.ascx` e 11 serviços `.asmx` (`NFSE.WEB`); o Oracle tem 889 tabelas, 901 programas PL/SQL, 373 triggers e 100 jobs do scheduler (contagem das linhas dos CSV de `docs/modernizacao/legado/oracle/inventario/`). O mapa do legado está em `docs/modernizacao/legado/inventario-legado.md` (domínios D1 a D25).
+
+**A v2.** É a reescrita completa em backend Go e frontend Next.js, com PostgreSQL 17, para hospedar no GCP. A regra que manda é a paridade: o comportamento do legado em produção é a especificação, e a v2 deve ser igual ou melhor, nunca pior (`AGENTS.md`, seção 1). Cada regra portada tem teste que a cita (ids como `NF-R20`, em `docs/paridade/`).
+
+**Fase.** Sombra, com staging. Cada merge na `main` é implantado em `nota-carioca-staging` (`https://nota-carioca.staging.iplan.dados.rio`), com login só de contas sintéticas e carga de demonstração. A produção ainda não é implantada e nenhum usuário real usa a v2 (`AGENTS.md`, seção 0; ADR `2026-11-23-staging-no-iplanrio-dia`).
+
+**O que mudou, em uma tabela**
+
+| Tema | Legado | v2 | Fonte |
+|---|---|---|---|
+| Tecnologia | VB.NET 4.7.2, WebForms, ASMX, DynamicPDF | Go (`net/http`, módulos por domínio) e Next.js (App Router), API REST com contrato OpenAPI por domínio | `AGENTS.md` §3; inventário-legado §1 |
+| Banco | Oracle 19c RAC, esquema `NFSE_OWNER`, regras em PL/SQL | PostgreSQL 17 (Cloud SQL), migrations goose, SQL explícito (pgx), sem ORM; nenhum código da v2 depende do Oracle em execução | `AGENTS.md` §1.6 e §3; ADR `2026-11-09-modelo-de-dados-postgres` |
+| Integrações | WS ABRASF `WSNacional/nfse.asmx`, 10 ASMX da intranet, ADN/SERPRO com mTLS, SOAP da Fazenda, e-mail | Mesmo WS ABRASF, com os mesmos XSDs e envelope; cliente ADN; cada integração com interface e teste de contrato local. Sistemas externos reais não são chamados em teste | ADR `2026-11-09-integracoes-externas-em-sombra` |
+| Identidade | Senha Web (CPF/CNPJ e senha, bloqueio após 5 tentativas), certificado ICP-Brasil, login SIGA, token por chamada nos ASMX | Autenticação delegada ao Keycloak (Identidade Carioca, OIDC). A autorização continua na v2, com os mesmos perfis e as rotinas `Rid` | ADR `2026-11-09-identidade-e-autorizacao`; `Config.vb:1519` |
+| Hospedagem | Aplicação Windows; o repositório só documenta build em Windows (hospedagem de produção não verificada) | GKE `iplanrio-infra`, namespaces `nota-carioca-staging` e `nota-carioca`, Istio, imagens em `ghcr.io/prefeitura-rio/nota-carioca-v2/*`, kustomize e Flux | `AGENTS.md` §3; ADR `2026-11-09-hospedagem-iplanrio-dia` |
+| Processamento assíncrono | Tabela `TAREFAS`, despachante PL/SQL, temporizador da NFSE-957, Control-M, MSMQ | Worker Go (`cmd/worker`) com fila em Postgres: reserva por `FOR UPDATE SKIP LOCKED`, trava por tipo, arrendamento, reprocessamento | ADR `2026-11-10-fila-de-tarefas` |
+| Observabilidade | Trilha de auditoria das requisições (`AuditarRequisicao`); demais mecanismos não verificados | OpenTelemetry (traces OTLP para o SigNoz), métricas Prometheus, logs estruturados com CPF/CNPJ mascarados | `AGENTS.md` §3; ADR `2026-12-05-observabilidade-metricas-por-otlp-e-traces-de-ponta-a-ponta` |
+| Desempenho | Consultas de 15 a 25 s e travamentos documentados | Listagem paginada por chave (keyset), índice justificado por consulta quente, meta p95 &lt; 500 ms (meta; este documento não mediu) | `AGENTS.md` §3 |
+| Interface | WebForms por perfil, tema próprio | Design system do pref.rio, WCAG 2.2 AA, VLibras, linguagem simples | `docs/modernizacao/design-system.md`; ADRs `2026-11-26-frontend-acessibilidade-e-vlibras`, `2026-11-26-frontend-linguagem-simples` |
+
+**Tamanho da entrega (main de 10/12/2026, commit `206b127f`).** 23 especificações de paridade com 1.718 regras e 2.163 casos; 505 entregas registradas; 1.594 regras (92%) têm teste que as cita; 380 correções catalogadas; 686 ADRs. Frontend com 360 `page.tsx`: 320 nos grupos de perfil (contribuinte 85, fiscal 175, tomador 30, público 30, dos quais 20 em `(publico)`, 9 em `(publico-404)` e 1 em `(publico-sem-aguarde)`), 38 em `@sessao` (rotas paralelas da sessão) e 2 avulsas (`acesso`, `design-system`); rotas dinâmicas incluídas. A contagem de telas do legado não é comparável: ela conta `.aspx` por pasta (contribuinte 81, tomador 15, siga 186, Mobile 44, senhaweb 14).
+
+**Como ler este documento.** A seção 2 diz o que mudou de verdade. A seção 3 faz o de-para: mapa por domínio e passo a passo das jornadas principais. A seção 4 lista lacunas. A seção 5 diz o que foi lido, inferido e não verificado. Status usados: **portado** (equivalente, com teste), **parcial** (parte das regras ou telas), **não portado**, **melhorado** (v2 faz mais ou melhor, sem alterar valor fiscal) e **mudou** (diferença deliberada).

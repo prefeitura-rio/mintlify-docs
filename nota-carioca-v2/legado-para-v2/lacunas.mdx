@@ -1,0 +1,182 @@
+---
+title: "Lacunas"
+description: "O que falta portar ou decidir, por domínio."
+---
+
+Por domínio: entradas do legado sem equivalente na v2, telas da v2 sem origem no legado e regras sem teste. A cobertura gerada está na seção 2.5.
+
+## identidade
+
+- Legado sem equivalente de tela: `senhaweb/liberacao.aspx` (inativa desde 08/2012), `siga/senhaweb/senhasEmLote.aspx` (ID-R41 trata o lote; rota de lote não achada no contrato, não verificado), `Mobile/senhaweb/*` (viram `/entrar`).
+- Tela/rota da v2 sem origem no legado: `GET/PUT /v1/eu/preferencias[/{chave}]` (ADR 2026-12-01-identidade-preferencias-do-usuario, inferido), `/design-system` e `/sessao` (route.ts).
+- Regras sem teste (5 de 97): ID-R22, ID-R23, ID-R24, ID-R44, ID-R92. Casos sem teste: 52 de 146.
+
+## cadastro
+
+- Legado sem equivalente: `siga/Prestadores.aspx` (10202). `contribuinte/fornecedores.aspx`, `calendario.aspx`, `TFE.aspx` têm páginas em outros domínios (`/contribuinte/retencao/*`, `/contribuinte/documentos/calendario`, `/contribuinte/documentos/talao`; correspondência inferida do nome).
+- v2 sem origem no legado: `GET /v1/fiscal/cadastro/candidatos-inscricao-oficio` (origem em documento NFSE-954, não em tela).
+- Regras sem teste (11 de 108): CAD-R98 a CAD-R108 (todas de Prestadores Autorizados). Casos sem teste: 38 de 139. A tabela "Cobertura" do final da spec (§ "Cobertura", linha 1470) está congelada e pode divergir da cobertura gerada.
+
+## mobile-publico
+
+- Legado sem tela equivalente: `Mobile/siga/NotasContribuinte.aspx`, `mobile/*/logoff.aspx`, `Mobile/Errortest.aspx` (404 por decisão, spec §7.1); `videos.aspx` (conteúdo absorvido por `/ajuda/manuais`).
+- Telas da v2 sem origem identificada: `/acessibilidade`, `/privacidade`, `/mapa-do-site`, `/design-system` (inferido; NOTA-712 cria Privacidade e Avisos). `/sessao-expirada` tem origem em `senhaweb/relogin.aspx` (spec identidade ID-R79).
+- Regras sem teste (2 de 58): PUB-R02 (guarda das páginas públicas) e PUB-R45 (identificação no celular). Casos sem teste: 4 de 66.
+- Sorteio e verificação públicos: regras vivem em `incentivo-sorteio-eventos.md` e `consulta-impressao.md`, fora deste fragmento.
+
+## administracao-tarefas
+
+- Legado sem equivalente: temporizador por `microbatch-health.ashx` substituído por `/healthz`; `Documentos`/MPE de monitoramento (ver mobile-publico, C-295). Agendamentos do Oracle (ADM-R47, apêndice A) dependem de cada tipo estar implementado: não verificado.
+- Telas da v2 sem origem no legado: `/fiscal/monitoramento/configuracoes/alterar` e `/historico`, disparo manual (novas); `/fiscal/monitoramento/{indice-utilizacao,lotes-rps,lotes-web-service,lista-servicos,autorizados-reter-iss}` têm origem em itens do menu Monitoramento que a spec §7 remete a outros domínios.
+- Regras sem teste: 0 de 52. Casos sem teste: 12 de 77 (lista em cobertura/administracao-tarefas.md:68-72).
+- Rótulos do catálogo: contagem 46/13/3 vem de `catalogo_legado.go`; o número de executores de domínio efetivamente registrados (`TiposDoCatalogo`) não foi conferido.
+
+## emissao-nfse
+
+- Casos sem teste na cobertura gerada: NF-T107, NF-T108, NF-T109 (todos de NF-R46 e NF-R11; o texto do doc cita `TestNFR46_ResponsavelAtivo*` nas colunas "Coberto por", mas o gerador não os reconhece como casos).
+- Regras sem teste: nenhuma (0 de 120).
+- Regras com casos parcialmente cobertos: NF-R11 (3 de 6 casos), conforme tabela da cobertura.
+- NF-R97 a NF-R109 aparecem como "especificadas" na seção 11 do doc e não existem como regras numeradas no texto lido (não verificado se são reservadas).
+- Seção 11 do doc está desatualizada em NF-R70 a NF-R79 (ver mapa).
+- Tela sem origem direta no legado: rascunho e duplicar (`/v1/nfse/emissao/rascunho`), exportação assíncrona (`/contribuinte/notas/exportacoes/[exportacao]`).
+- Entrada do legado sem equivalente confirmado: `NFSE.WEB/siga/rps.aspx` e `siga/rpsContribuinte.aspx` (consultas SIGA de RPS); a rota correspondente não foi localizada no contrato (não verificado; possivelmente absorvida por `/fiscal/documentos/*`).
+
+## webservices-soap
+
+- Regras sem teste na cobertura: WS-R73 e WS-R84, ambas remissões a outras especificações (`identidade.md`, `documentos-nacionais.md`).
+- Casos sem teste: nenhum (88 de 88).
+- WS-R01 e WS-R04 aparecem com "—" na coluna de casos (regras sem caso numerado); têm teste (`TestWSR01_operacoesNaoImplementadas`, `TestWSR04_leituraDoInputXML`).
+- A seção "Perguntas ao Oracle" (seção 9) e os volumes (247 mi lotes, 268 mi protocolos) não foram checados.
+- Entrega 15 do doc (clientes SICAD, FISS, SEOP, PROVI com servidor local): SICAD, SEOP e PROVI têm arquivo ou entrega; o FISS não confirmei (WS-T87 não conferido).
+- Não há tela da v2 para este domínio; o acompanhamento operacional passa por `/fiscal/monitoramento/requisicoes-ws` (inferido: existência da página; relação com `metricas_ws.go` não verificada).
+
+## documentos-nacionais
+
+- Regras sem teste: nenhuma (43 de 43). Casos sem teste: nenhum (62 de 62). Regras DN-R42 e DN-R22, DN-R30 têm "—" na coluna de casos, mas têm teste (cobertura gerada).
+- Entregas com PR nomeado: só NOTA-837 e NOTA-977; as demais (NOTA-35, NOTA-77, NOTA-116, NOTA-117, NOTA-288, NOTA-407, NOTA-527) aparecem na seção 10 do doc sem arquivo em `entregas/`.
+- Diferença conhecida contra o DFEN de produção: sete colunas da DPS (NOTA-845); duplicidade, conflito de substituição e efeito dos eventos não entram na comparação por documento (NOTA-837).
+- Sem tela e sem rota de domínio: o QA não vê esta jornada sem passar por tarefas ou por métricas (`nota_nacional_documentos_atraso_segundos`, `nota_nacional_documentos_nsu_maximo`, painel `deploy/signoz/api-e-worker.json`).
+- Não verificado: se o staging aciona o ADN de produção restrita ou só o servidor local `adnlocal`.
+
+## consulta-impressao
+
+- Casos sem teste (cobertura gerada, 8): CON-T01, CON-T02, CON-T03, CON-T04, CON-T09, CON-T11, CON-T59, CON-T79.
+- Regras com 0 casos cobertos: CON-R01 (0 de 3), CON-R02 (0 de 1), CON-R38 (0 de 1), CON-R60 (0 de 1). Cada uma tem teste de regra; os casos numerados do documento não são citados por teste algum.
+- Regras sem teste: nenhuma (0 de 68).
+- Entrada do legado sem tela equivalente localizada: `Documentos/doc.aspx` e `docprint.aspx` como visualizador geral (só o Informe do tomador); `NotaPrintImg.aspx` não tem equivalente por desenho (C-231).
+- Telas da v2 sem origem direta numerada em CON: `/contribuinte/notas/exportacoes/[exportacao]` e `/tomador/documentos/exportacoes/[exportacao]` (exportação assíncrona, entregas NOTA-1094 e relacionadas, inferido).
+- Contrato em `consulta.yaml` tem o mesmo conjunto de rotas listado em 7.2 do doc, com exceção de `GET /v1/dstom/{inscricao}/{numero}` (não encontrada em `consulta.yaml`; a DSTOM aparece como tipo `dstom` nas listas, `consulta.yaml:919`) e de `GET /v1/notas-nacionais/{chave}/xml` (substituída pelas rotas de `guia.yaml`).
+- Não verificado: CON-R65 (impressos de outros domínios) com cobertura em cada domínio dono; exportação PDF na lista (CON-R56) em tela.
+
+## cancelamento-substituicao
+
+- Sem rota nem tela na v2: nenhuma entrada do legado listada em spec:72-95 ficou sem destino; o celular tem equivalente responsivo, não tela própria.
+- Divergência da spec com a v2: rotas propostas em spec:567-588 (`/nfse/...`, `contribuinte/retencao/recusa`, `fiscal/...` sem `/v1`) diferem das reais acima; a spec cita `backend/api/openapi.yaml`, mas o contrato hoje é `backend/api/contrato/cancelamento.yaml`.
+- Tela da v2 sem origem direta: `/total` e o `.cer` por solicitação são acréscimos (NOTA-744, NOTA-518).
+- Cobertura: 0 regras sem teste; 1 caso sem teste (CAN-T62). CAN-R08, CAN-R09, CAN-R15, CAN-R16, CAN-R24, CAN-R29 e CAN-R33 aparecem sem "casos com teste" na coluna da cob., mas têm teste citando a regra.
+
+## guias-municipais
+
+- Entradas do legado sem destino explícito na v2: guia de ausência de movimento (tipo 5) é de `declaracoes-regimes`; o contrato tem `declaracoes.yaml:115` (cancelamento de ausência) e o `comprovante_ausencia.go` do pacote guia; o impresso do tipo 5 respondia 501 em spec:700 (não verificado hoje).
+- Seção 10 da spec está desatualizada: diz "faltam a baixa manual e as rotas do fiscal" (spec:~760), mas o contrato já traz `/v1/fiscal/guias/...` e a tela `fiscal/guias/[guia]/baixa-manual` existe.
+- Tela da v2 sem origem no legado: `contribuinte/guias/[guia]/notas` como página separada e `fiscal/guias/[guia]` com `voltar=` (ADR de guia aberta pelo fiscal).
+- Upload do arquivo de retorno do FARR não aparece como tela; a tarefa 26 lê `guia.pagamentos_eletronicos` (spec:625). Quem alimenta essa tabela na v2: não verificado.
+- Cobertura: 0 regras sem teste; 1 caso sem teste (de 87).
+
+## guia-nacional
+
+- Entradas do legado sem equivalente de tela própria: `GuiaNacional.aspx` não tem página; fica no painel. `GuiaBaseForm.vb` e a redireção "levar à guia emitida" (GN-R21) não verificadas em tela.
+- Contrato citado como `backend/api/openapi.yaml` (spec:638); o real é `backend/api/contrato/guia.yaml` (rotas `guias/nacionais/...`), e `guianacional` não tem `AGENTS.md` próprio (`backend/internal/guianacional/AGENTS.md` ausente).
+- Casos sem teste (cob.:56-): GN-T19 e GN-T20 (crédito de cancelamento, GN-R08), GN-T36 (GN-R17), GN-T82 (GN-R37). Regras sem teste: 0.
+- A spec registra que o legado `main` recusa a guia idêntica em vez de reaproveitá-la (GN-R20, spec:272); a v2 segue o `main`.
+
+## creditos-conta-carioca
+
+- Sem equivalente na v2 (inferido pela cobertura e pelo menu): consultas "Créditos de IPTU" (CRE-R116 a CRE-R126) e "Solicitações de Abatimento" (CRE-R127 a CRE-R134), rotinas de devolução anual (CRE-R135 a CRE-R152) e de expiração (CRE-R153 a CRE-R170). As três faixas são as 55 regras sem teste: CRE-R116 a CRE-R170 (cob.:7-70).
+- Telas da v2 sem origem direta no legado: `fiscal/conta-carioca/saldos-mensais` e `/dirfs` como lista separada são rótulos novos de rotinas existentes (NOTA-1326); `fiscal/creditos-iss/inclusao` corresponde a `CreditoISS.aspx`.
+- Casos sem teste: 75 (CRE-T02, T05, T42, T43, T56, T124 em diante, T176 a T193; lista cheia em cob.:238-240).
+- Spec desatualizada: §11 (spec:2736-2759) marca CRE-R22, CRE-R23, CRE-R25, CRE-R40 a CRE-R72, CRE-R75 a CRE-R98 e CRE-R106 a CRE-R109 como "especificadas" sem teste, mas a cob. gerada lista todas fora das 55 sem teste.
+- A spec propõe rotas `POST /v1/fiscal/creditos-iss/{inscricao}/lancamentos` (spec:2300); no contrato lido só aparece `GET .../lancamentos` (credito.yaml:3585); método de gravação não verificado.
+- Celular: caminho `Mobile/tomador/creditos.aspx` já era quebrado no legado (CRE-R29); sem equivalente.
+
+## declaracoes-regimes
+
+- Casos sem teste citado (7 de 115): DEC-T41, T49, T50, T51, T78, T79, T81 (saida DEC, "Casos sem teste (7)"). Regras sem teste: 0.
+- Casos por regra abaixo do total: DEC-R20 (1 de 2), R24 (0 de 1), R25 (0 de 2), R52 (0 de 1), R55 (1 de 2).
+- Entradas do legado sem rota própria verificada: `contribuinte/ImportaArquivo.aspx` (DSTOM e RPS recusados a partir de `InicioPlanoC`, DEC-R25, R41) aparece apenas como regra do lote; a tela de importação não foi localizada em `frontend/src/app/**` por nome (não verificado).
+- Telas da v2 sem origem no legado: `/contribuinte/declaracoes/tomados/inscricao/[inscricao]/[numero]` (detalhe por par inscrição e número, ligado aos links do celular antigo) e o rascunho da DSTOM.
+- Entrega 5 da especificação (cancelamento dependente do regime, DEC-R23 e R42): R42 entregue na NOTA-1322; R23 testada em `cancelamento.TestVerificarDSPREST_CANR01_PlanoDeDeclaracao`.
+- Seção 3.4 (efeitos na guia, DEC-R50 a R52) tem caracterização, mas a oferta da guia nacional (R52) tem 0 de 1 casos com teste.
+
+---
+
+## retencao-tomador
+
+- Regras sem teste (4 de 60): RET-R31, R32, R33, R34 (fornecedores). Casos sem teste (7 de 126): RET-T47, T48, T49, T50, T51, T111, T112 (saida RET).
+- Entradas do legado sem equivalente: `contribuinte/fornecedores.aspx` e `guiafornecedor.aspx` (nenhuma rota, nenhuma página, nenhuma menção em `menu-das-areas.ts`; verificado por grep em `backend/api/contrato` e `frontend/src/app`).
+- Regras com teste só no frontend ou no cadastro, sem casos citados (marcador "—" na coluna de casos): RET-R03, R13, R15, R41, R42, R44, R45.
+- Telas da v2 sem origem direta no legado: `/contribuinte/retencao/competencia` e `.../competencia/importacao` (alteração de competência da retenção, de `AlteracaoCompetencia.aspx`, domínio de DEC-R45; origem inferida), `/tomador/exportacoes` e `/tomador/documentos/exportacoes/[exportacao]` (exportação assíncrona, acréscimo da v2).
+- A seção 11 da especificação declara RET-R03, R04, R18, R19, R27 a R34, R38 e R55 como "nenhuma implementada"; a cobertura gerada cita testes e entregas para todas menos R31 a R34. A seção 11 não foi atualizada.
+
+---
+
+## fiscalizacao
+
+- Regras sem teste: 0 de 96. Casos sem teste: 0 de 88 (saida FIS). Dois casos fortes: FIS-R31 (ocorrências automáticas) só é citada por `demo.TestCarregar_jornadaDasOcorrencias`; FIS-R92 cita testes de `consulta`, sem casos.
+- A seção 7 da especificação lista as rotas como proposta ("nomes finais na entrega de cada tela"); as rotas reais de `fiscalizacao.yaml` são mais numerosas (`/total`, `/csv`, `/opcoes`) e a lista do Mapa vem do contrato, não da especificação.
+- Entradas do legado sem equivalente verificado: `siga/Auditoria.aspx` e `AuditoriaRequisicao` são de `administracao-tarefas` (ADM-R38), fora deste mapa; `siga/Solicitacoes.aspx` (deferimento) é de `cadastro`; `Indicadores.aspx` está fora do escopo declarado.
+- Telas da v2 sem origem no legado: livro fiscal com abas de ocorrência e certidão (`relatorios`; ADRs `2026-11-28-fiscalizacao-ocorrencias-no-livro-fiscal` e `...-aba-certidao-do-livro-fiscal`); ocorrências da certidão por inscrição e por raiz (ADRs `2026-12-10-fiscalizacao-ocorrencias-da-certidao-do-contribuinte`, `...-por-inscricao`).
+- Contrato de ausência de movimento fica em `declaracoes.yaml`, não em `fiscalizacao.yaml`; quem procurar a rota na especificação de fiscalização não a encontra.
+- ADR `2026-12-09-staging-fiscal-de-escopo-restrito` trata do fiscal de staging; não li o conteúdo, então não sei se limita o que o QA vê nas telas de fiscalização (não verificado).
+
+---
+
+## confissao-constituicao
+
+- Regras sem teste: 0 de 65. Casos sem teste: 1 de 83 (CONF-T10, saida CONF).
+- A especificação (§7.2) propõe rotas como `POST /fiscal/confissoes/{id}/remocoes` e `GET /fiscal/constituicoes/candidatos`; o contrato real usa os mesmos recursos com nomes e acréscimos (`/totalizacao`, `/contribuintes-gerados`, `/csv`, `/total`). Rota de contrato comparada por lista, não por corpo.
+- Entradas do legado sem equivalente verificado: `Parcelamento.asmx` (só citado no `Web.config`, WS-R60; fora do escopo declarado na especificação); `Controles/ListaFiltrosConstituicaoCreditoControl.ascx` (controle de filtros, absorvido na tela de cadastro; inferido).
+- Telas da v2 sem origem no legado: `/contribuinte/confissoes/nova` (confessar pela tela) e `/contribuinte/confissoes/[confissao]/guias/[guia]` (abrir a guia de origem, NOTA-1360; o legado tinha o link, não a tela própria; inferido).
+- Dependências externas não exercitadas contra produção por regra do projeto: o cliente `GerarProcesso` do FISS e as réplicas `MV_PROCESSOS*` rodam contra servidor local e tabelas `ext_` (AGENTS.md raiz, regra 5); o comportamento real com o FISS de homologação não foi verificado aqui.
+- Entradas ligadas a `contribuinte/Autos.aspx` estão duplicadas entre `fiscalizacao` (FIS-R90) e `confissao-constituicao` (CONF-R56); a cobertura de cada uma é contada na sua especificação.
+
+## mensageria-notificacoes
+
+- Legado sem equivalente verificado: reenvio móvel por e-mail (MSG-E02, `Mobile/Email.vb`) sem teste (MSG-T54); mensagens das denúncias (`RECLAMACOES_MENSAGENS`) pertencem a `retencao-tomador` (spec seção 1).
+- Tela da v2 sem origem direta no legado: `GET /v1/publico/fale-conosco` (NOTA-712, PUB-R16, `AGENTS.md` do domínio, inferido como parte do portal público).
+- Casos sem teste (11): MSG-T02, T04, T05, T06, T35, T54, T55, T57, T59, T60, T68. Regras sem teste: 0 (as 70 têm teste citando o id; isso não prova o comportamento de cada caso).
+- Variáveis de ambiente de e-mail da spec (MSG-R70) que divergem do código: placar usa `NOTA_EMAIL_ESTATISTICAS` e eventos `NOTA_EMAIL_EVENTO` (entrega NOTA-904, observações).
+
+## desif
+
+- Sem equivalente verificado: cadastro e edição de parâmetros, períodos de entrega e tributação automática (DES-R68, R70, R71 só em regra e banco); `siga/DESIF/VerificarLote.aspx` (modo demonstração).
+- Tela da v2 sem origem direta: nenhuma identificada; as quatro telas `Importa*` do legado se consolidam em `arquivos`.
+- Sem teste: 0 regras; casos DES-T65 e DES-T66 sem teste (cobertura gerada).
+- Corpo de `RPE_DESIF` não versionado no legado; a v2 o reespecificou (spec seções 3.5 e 9, pergunta 1).
+
+## simples-nacional
+
+- Sem equivalente verificado: réplica das tarefas 12 e 13 no código do worker (só "última carga" e tabelas foram conferidas); impressos nenhum (spec 7).
+- Telas da v2 sem origem direta: nenhuma; `analise` e `periodos` vêm de `analisesimples.aspx` e `SimplesPeriodos.aspx`.
+- Sem teste: 0 regras; casos SN-T14, SN-T16, SN-T29 (cobertura gerada).
+- Perguntas ao Oracle P-SN-01, P-SN-03, P-SN-06 e P-SN-09 responderam a partir de `DBA_SOURCE` de 2026-11-12 (spec seção 2).
+
+## incentivo-sorteio-eventos
+
+- Sem equivalente na v2: cadastro do sorteio em quatro passos (`siga/sorteio/Cadastro.aspx`, INC-R06 a R12) como rota e tela; demais operações do `IncentivoCultural.asmx` (não verificado).
+- Telas da v2 sem origem direta: `/tomador/eventos/*` e `GET /v1/tomador/eventos/{evento}/dsprest/.../impresso.pdf` (declaração de evento pelo CPF, NOTA-627; spec 7 só previa `contribuinte/eventos`).
+- Sem teste: 0 regras; casos INC-T01, INC-T02, INC-T32 sem teste.
+- Trava externa: tarefas 18 e 19 do enum (`MVTCuponsPrestadores`, `MVTCuponsTomadores`) viram resumos recarregados pelo worker (AGENTS do domínio, linha 53).
+
+## remas
+
+- Sem equivalente verificado: `ConsultaObras.aspx` do contribuinte (REM-R41), rota própria do saldo inicial (REM-R12); manual externo `manuais.aspx:60` não versionado.
+- Telas da v2 sem origem direta: nenhuma identificada; as rotas de endereço são de apoio.
+- Casos sem teste (7): REM-T70, T75, T76, T77, T78, T79, T80. Regras sem teste: 0.
+
+## relatorios-livro-fiscal
+
+- Entradas do legado sem equivalente na v2 (conferido no contrato e no frontend): Resumo por Serviço, Análise Incentivo Cultural, Análise Incentivo Educação, Livro Fiscal Eletrônico (10308) e o celular `Mobile/siga/LivroFiscal` (REL-R150 a R194 do pacote, 45 regras sem teste).
+- Telas da v2 sem origem direta nesta especificação: `/fiscal/conta-carioca/analise-mensal` (origem em `creditos-conta-carioca`, não verificada) e `/fiscal/simples/analise` (pertence a `simples-nacional`).
+- Casos sem teste (54): REL-T25, T39, T41 a T45, T80 a T126; a contagem de casos com teste é 52 de 106 (49%).
+- Entrega ainda aberta da spec: seção 10.1 de cobertura (não lida).

@@ -1,0 +1,530 @@
+---
+title: "Jornadas passo a passo"
+description: "As jornadas principais, do legado à v2."
+---
+
+## identidade
+
+**Login com Senha Web (contribuinte)**
+
+| Legado | v2 |
+|---|---|
+| Abrir `senhaweb/login.aspx` encerra as sessões de contribuinte, tomador e SIGA (ID-R07, `Login.aspx.vb:67-93`) | Abrir o login com sessão ativa encerra a anterior e mostra o formulário (NOTA-1167) |
+| Módulo define título e rótulo: "Digite seu CPF:" ou "Digite seu CPF ou CNPJ:"; títulos "Registro de Denúncias", "Mensageria", "Acesso ao Sistema" (`:24,45,98-104`) | Módulo chega como cabeçalho `Nota-Modulo`/parâmetro `?modulo=`; o formulário é o do Keycloak (spec ID-R08, ID-R02) |
+| Informar CPF/CNPJ + senha + captcha | CPF/CNPJ + senha no Keycloak; captcha só após falhas, decisão P5 em aberto |
+| Sem conta: "Não existe solicitação de Senha aprovada para o CPF/CNPJ informado." (`:234`) | Texto na v2 (não verificado); C-026 retira a revelação de existência da conta |
+| Senha errada soma tentativa; "Senha Inválida." (`SenhaWeb.vb:694-725`) | Tentativa contada pelo Keycloak (limite 5); sem linha por tentativa em `SENHAWEB_AUTORIZACOES` (C-022) |
+| 4 tentativas: "ATENÇÃO! Já foram feitas 4 tentativas de acesso a esse CPF/CNPJ. A próxima tentativa errada bloqueará sua senha." (`:326-331`) | Aviso de tentativas citado em NOTA-878; texto (não verificado) |
+| 5 tentativas: bloqueio; "Utilize a opção 'Esqueceu a Senha?'..." (`:319`) | Bloqueio do Keycloak; recuperação por link de 24 h |
+| Sucesso: grava sessão de auditoria e evento `AcessoSistema` por inscrição (ID-R14) | Mesmo registro (NOTA-1165) |
+| Redireciona a `~/contribuinte/` ou ao `returnURL` (ID-R15) | `/acesso` aplica a regra e leva a `/contribuinte`, `/tomador`, `/tomador/documentos` ou `/` (ADR destino-por-modulo) |
+
+**Solicitação de Senha Web, PF**
+
+| Legado | v2 |
+|---|---|
+| `solicitacao.aspx`: CPF, nome (>= 6 letras), RG, nascimento, nome da mãe, CNH, endereço, e-mail, telefone, senha (ID-R30) | `/senha-web/solicitacao`; `POST /v1/publico/senha-web/solicitacoes` com desafio (captcha) |
+| CPF com conta liberada: "ATENÇÃO! O CPF ... já possui senha liberada!" (ID-R29) | Sem exibir o e-mail da conta (C-026) |
+| E-mail em 5 ou mais contas: recusa (`Geral/QtdEmailsSW`, ID-R30) | Regra mantida (cobertura: ID-R30 tem teste; mensagem não verificada) |
+| Grava status PendenteEmail (4), IP, PROVI se CNH (ID-R31) | Mesmo status; PROVI depende de P3 |
+| E-mail "Solicitacao de Desbloqueio de SENHA WEB" com link `confirmarEmailSolicitacao.aspx?...` (ID-R32) | Link vai para `/senha-web/confirmacao`; códigos de 8 caracteres sem 0/O (ID-R27) |
+| Confirmado: "Link de ativação inválido." / "Solicitação de senha já foi confirmada." (ID-R32) | Mesmos casos (`POST .../confirmacao`) |
+| Receita confere: "Liberada automaticamente por verificação dos dados com os da Receita Federal." (ID-R33) | Mesma observação (P3 define se segue ativa) |
+| Não confere: status 1/5 e impresso "Solicitação de Desbloqueio de Senha Web" (ID-R35) | `GET .../formulario.pdf` (NOTA-921) |
+
+**SIGA: aprovar solicitação**
+
+| Legado | v2 |
+|---|---|
+| `siga/senhaweb/solicitacoes.aspx`: filtros, totais por tipo de pessoa e situação (ID-R36, R97) | `/fiscal/siga/liberacoes`; `GET .../solicitacoes`, `.../totais` (NOTA-1416) |
+| Abrir solicitação e analisar documentos (ID-R37) | `/fiscal/siga/liberacoes/solicitacao`; `GET .../{numero}` |
+| Autorizar: cria/atualiza conta, e-mail "Ativacao de SENHA WEB" (ID-R38) | `POST .../{numero}/autorizacao` |
+| Reprovar com motivo (ID-R39) | `POST .../{numero}/reprovacao` |
+| Exportar grade | `GET .../solicitacoes/csv` (NOTA-1092) |
+
+## cadastro
+
+**Autorização para Emissão (contribuinte pede, servidor defere)**
+
+| Legado | v2 |
+|---|---|
+| `contribuinte/autorizacao.aspx` exige a permissão Autorização de Emissão na inscrição (CAD-R41) | Mesma permissão; sem ela, 403 (spec §6) |
+| Pendente: mostra "em análise"; desautorizado: mostra o motivo; sem solicitação: botão "SOLICITAR AUTORIZAÇÃO" ou "SOLICITAR NOVA AUTORIZAÇÃO" (CAD-R41) | Tela `/contribuinte/autorizacao` com os mesmos estados |
+| Perfil inexistente, sem e-mail de contato ou "atualizar dados": link para o perfil (CAD-R41) | Mesmo desvio |
+| Solicitar: se autorização automática vigente (`Geral/Autorizacao`, produção 01/06/2010), CNPJ e não desautorizada antes, autoriza na hora com a observação "Os prestadores de serviços que optarem pela DSPREST iniciarão sua emissão no dia do deferimento..." (CAD-R42) | `POST /v1/contribuintes/{inscricao}/autorizacoes`, mesma regra |
+| Manual: e-mail de análise ao contribuinte | E-mail pela mensageria; eventos 20 e 21 de auditoria (spec §6) |
+| Servidor, rotina 10201: filtro por status (padrão Pendente), inscrição, nome, período (CAD-R44) | `/fiscal/autorizacoes`; `GET /v1/fiscal/autorizacoes` |
+| Autorizar pendente exige Avançado 1; reautorizar, Avançado 2 (CAD-R44) | Mesmos níveis, conferidos pelo status lido na transação |
+| Grava Autorizado, observação, CPF do servidor, liga "pode emitir" e "envio de arquivo" numa transação | `POST .../{inscricao}/deferir` e `.../deferir-lote` |
+
+**Perfil da Empresa**
+
+| Legado | v2 |
+|---|---|
+| `opcoes.aspx` carrega perfil por inscrição; sem linha, o formulário vem com contador do requerente da Senha Web (CAD-R92a) | `GET .../perfil/formulario` |
+| CPF com Simples: "Opção do Simples não permitida para profissionais autônomos" (CAD-R31) | Mesma mensagem |
+| CPF com regime especial: "Opção de regime especial de tributação não permitida para profissionais autônomos" (CAD-R31) | Mesma mensagem |
+| Contador sem inscrição: "CPF Inválido"/"CNPJ Inválido"; sem prestador: "Selecione um Prestador" (CAD-R36) | Mesmas mensagens (não verificado no frontend) |
+| Gravar: atualiza ou insere numa transação; audita pode emitir, envio, contador, determinação judicial (CAD-R28, R29) | `PUT .../perfil`; audita também Simples e regime |
+| Mapa: "Definir a localização no mapa" / "Mapa Não Verificado!" ou "Alterar a localização no mapa" / "Mapa Verificado!" (CAD-R39) | `/contribuinte/perfil/localizacao` |
+
+## mobile-publico
+
+**Lista de Prestadores**
+
+| Legado | v2 |
+|---|---|
+| `listaprestadores.aspx` (rotina pública 20900) redireciona a `gmaps/listaprestadores.aspx` com a query (PUB-R20) | `/prestadores` (rota única); 308 do endereço antigo |
+| Aparecem só inscrições com `LISTA_PRESTADORES = 1`, `PODE_EMITIR = 1` e `ATIVO = 1` (PUB-R21, `PrestadorSource.vb:109-117`) | Mesma condição, também no detalhe |
+| Filtros: CPF/CNPJ (inválido: "CPF/CNPJ Inválido"), Nome (menos de 3 letras: "Informe pelo menos 3 caracteres do campo nome para realizar a busca."), Bairro, categoria (PUB-R22) | Mesmas mensagens; `GET /v1/publico/prestadores?cpfCnpj=&nome=&categoria=&subcategoria=&bairro=` |
+| CPF/CNPJ válido ignora os demais filtros (PUB-R23) | Mesma regra; CPF/CNPJ fora da URL (NOTA-708) |
+| "Localizar próximos a mim": quadrado de 5 km; sem posição: "Não foi possível obter a sua localização. Localização desconsiderada na pesquisa." (PUB-R26) | Mesma mensagem; ordem por distância corrigida (C-290); filtro "Até 500m" a "Qualquer" (NOTA-941) |
+| Distância com latitude e longitude trocadas (`PrestadorSource.vb:187`) | Haversine, raio 6.371,01 km, 2 casas |
+| Download "Lista dos CPFs/CNPJs dos Prestadores de Serviços que emitem DSPREST" (PUB-R29) | `GET /v1/publico/prestadores.txt` |
+| Detalhe abre qualquer inscrição (PUB-R31, C-291) | 404 fora da lista; `/prestadores/<inscrição>` |
+
+**Entrar pelo celular**
+
+| Legado | v2 |
+|---|---|
+| Celular aberto só por `/mobile/`, links de e-mail e a lista (PUB-R41) | Mesmo site responsivo; 308 de `mobile/*` para `/entrar` e perfil |
+| `Mobile/senhaweb/login.aspx` aceita `cpfcnpj` e `pwd` na querystring (PUB-R45, C-031) | Login só no Keycloak; query com senha não existe |
+| CPF entra como tomador; CNPJ como contribuinte (ID-R91) | `/acesso` decide pelo módulo e inscrição |
+| Menus em `Mobile/*/menu.aspx` | Menu por rotinas de `menu-das-areas.ts` |
+
+## administracao-tarefas
+
+**Ciclo de uma tarefa**
+
+| Legado | v2 |
+|---|---|
+| Control-M chama a procedure de entrada; cria linha em `TAREFAS` status 0 (ADM-R02) | Agendador cria a tarefa pelo catálogo (`Agendamento: diario(h, m)`) |
+| Despachante só executa status 0; senão "A tarefa N (tipo) esta com status invalido para execucao. Nao sera possivel executar a tarefa." (`-20101`, ADM-R04) | Reserva com `SKIP LOCKED`; status inválido não executa |
+| Início: status 1, `DATA_INICIO`, log "Execucao da tarefa N (tipo) iniciada em dd/mm/aaaa hh24:mi:ss." | Início transacional; log por linhas inseridas |
+| Execução automática entre 08h e 19h59 (ou fora de 12-13h nos Correios): "...esta sendo executada no modo automatico fora do horario permitido..." (`-20105`, ADM-R05) | Janela do catálogo (`JanelaComercialProibida`, `JanelaCorreios`) |
+| Duas tarefas do mesmo tipo: "Identificada a execucao de N tarefas do mesmo tipo em simultaneo. A execucao sera interrompida." (ADM-R10) | Índice único parcial por tipo (trava no banco) |
+| Sucesso: status 2, `TEMPO` em ms, progresso 100 (ADM-R07) | Mesmo estado |
+| Exceção: rollback de tudo e status 3, mensagem no log (ADM-R08) | Execução transacional; reprocessamento com espera exponencial |
+| Interrupção solicitada: status 4, ao concluir 5 | `POST .../interrupcao` e mesmo desfecho |
+
+**Alterar uma configuração**
+
+| Legado | v2 |
+|---|---|
+| Tela 18005: três grades sem paginação: "Banco de Dados", "Aplicação", "Web.Config" (ADM-R33, `configuracoes.aspx.vb:21-149`) | `/fiscal/monitoramento/configuracoes`; `GET /v1/administracao/configuracoes` |
+| Segredos de `secureAppSettings` aparecem como "-" | Segredo só no repositório de infraestrutura |
+| Sem tela de alteração: DBA altera por SQL, sem autor nem histórico (ADM-R32) | `/configuracoes/alterar`; `PUT .../{sessao}/{chave}` com motivo |
+| — | Exige 18005 e supervisor do SIGA; grava histórico e evento 140 `-<sessão>/<chave> - <anterior>` |
+| Instâncias leem do banco na inicialização/atualização | Recarga em memória em intervalo curto para todas as réplicas |
+
+**Execução de Tarefas (tela 18012)**
+
+| Legado | v2 |
+|---|---|
+| Três abas: Detalhe, Totalização, gráficos (`Tarefas.aspx.vb:283-407`) | `/fiscal/monitoramento/tarefas`; `/totalizacao`, `/cronologia`, `/tempo-execucao` |
+| Filtros: nº (exclusivo), período desde 23/12/2014, tipo "(Todos)", status "(Todos)" (ADM-R35) | Mesmos filtros, paginação por chave `(data_solicitacao, tarefa)` |
+| Detalhe da tarefa: barra de progresso, aviso "Uma outra tarefa do tipo ... está em execução. Para acompanhar sua execução, clique aqui." e botão "Interromper" (ADM-R36) | `/fiscal/monitoramento/tarefas/[tarefa]` |
+| Visibilidade: 18003 qualquer tarefa; 12001 só tipos 1, 2, 3, 7 (ID-R93) | Mesmas rotinas |
+| Exportar | `GET /v1/tarefas/csv`, `.../totalizacao/csv` (10106 + 18012) |
+
+## emissao-nfse
+
+Jornada 1: emissão individual (NF-R130 a NF-R137).
+
+| Legado | v2 |
+|---|---|
+| Sem a rotina `EmitirNFE` o usuário é redirecionado para `autorizacao.aspx` (`Nota.aspx.vb:377`). | `/contribuinte/notas/emitir` exige o perfil de contribuinte; a lista de prestadores é a das inscrições com `EmissaoNFe` ou `ConversaoNFe` (NF-R130; regra mantida, tela nova). |
+| Modo Início: prestador, tributação ("No Município", "Fora do Município", "Com Benefício Fiscal", "Suspenso por Decisão Judicial", "Suspenso por Procedimento Adm."), localidade, tomador por CPF/CNPJ ou apelido. | Seção equivalente do formulário; opções vêm de `GET /v1/nfse/emissao/opcoes`. "Com Benefício Fiscal" sem benefício: "O Benefício Fiscal deve ser informado" (NF-R131). |
+| Modo Contribuinte: lista quando o documento tem várias inscrições (NF-R67). | Teste `emissao.TestPreparar_Tomador`, mensagem "Selecione o tomador de serviços desejado" mantida. |
+| Modo Tomador: alíquota 0 a 5%, "O valor da alíquota deve ser informado entre 2% e 5% e possuir até no máximo 2 casas decimais." (NF-R132). | Mesma regra, validada também no servidor (NF-R25 move validações de tela para o servidor nos planos C e B). |
+| Valores: "O Valor do Documento Fiscal deverá ser preenchido"; teto 999.999.999,99; dedução só se o serviço permitir (NF-R133). | Mesmas mensagens; cálculo por `nfse/calculo` (NF-R03 a NF-R09). |
+| Discriminação: caixa de 168 mm, altura até 78 mm, mensagem "Discriminação dos serviços muito extensa. Evite o uso do ENTER..." (NF-R134). | Medidor determinístico equivalente em monoespaçado (doc, NF-R134); decisão P-NF-08 da seção 9. O impresso deixou de cortar a discriminação (C-233). |
+| RPS na tela: "Informe o Tipo e Data de Emissão do RPS." etc., decadência de 5 anos (NF-R135). | Regras NF-R50 a NF-R60 repetidas no servidor. |
+| Botão PREVER: calcula sem gravar; nunca oferece confirmação de contingência (NF-R130, NF-R22). | `POST /v1/nfse/previa` devolve campos calculados, erros e alertas com código do legado e `requerConfirmacaoContingencia`. |
+| Botão EMITIR (`Salvar`): grava, numera (NF-R80), gera código de verificação (NF-R81). | `POST /v1/nfse`, idempotente por chave de requisição; numeração por contador travado `nfse.numeracao` (C-019); código por CSPRNG uniforme no mesmo alfabeto (C-039). |
+| Depois de emitir: "DSPREST &lt;n> emitida com sucesso. CLIQUE AQUI para visualizá-la." ou abre `notaprint.aspx` (NF-R137). | Redireciona para `/contribuinte/notas/[inscricao]/[numero]/emitida` (inferido: nome da rota; texto da mensagem não verificado). |
+
+Jornada 2: envio de arquivo de RPS (NF-R110 a NF-R119).
+
+| Legado | v2 |
+|---|---|
+| Escolher a inscrição e o arquivo TXT/XML em `ImportaArquivo.aspx`. | `POST /v1/contribuintes/{inscricao}/lotes` (multipart) com `acao=verificar\|gravar` (doc, 7.2). |
+| Verificar: tudo é validado numa transação desfeita; lote fica `Verificado` ou `Invalidado` (NF-R110). | `acao=verificar` grava o lote Verificado sem notas (`lote.TestIntegracao_NFR110_VerificarEGravar`). |
+| Cabeçalho: "Versão do Arquivo Incorreta ou Arquivo Inválido." (102), "Tipo de Registro Incorreto." (101), "Inscrição do Prestador de Serviços não encontrada na base de dados de CMC do município." (109) (NF-R112). | Mesmos códigos e textos (`lote.TestNFR112_Cabecalho`). |
+| Qualquer erro invalida o lote inteiro; 100 erros param com "Número de Erros do Arquivo excedeu o máximo permitido (100)" (203) (NF-R111). | `lote.TestNFT90_ErroInvalidaOLote`, `TestNFR111_LimiteDeErros`. |
+| RPS repetido: "RPS em duplicidade no arquivo enviado." (215); já em guia: "RPS não poderá ser enviado novamente pois está incluído em Guia de Recolhimento." (218) (NF-R113). | `lote.TestNFR113_Reenvio`; reenvio com dados alterados substitui a anterior (NOTA-1436). |
+| Valor não numérico vira 0 sem erro (defeito fiscal C-040). | Comportamento do legado por padrão; recusa (332) atrás da opção `nfse.lote_valor_invalido_recusado`, testada dos dois lados. |
+| Gravar: repete tudo e grava notas e lote `Processado`; sem a opção `EnvioArquivo` do perfil, recusa (NF-R118). | `acao=gravar`; recusa sem a opção do perfil (NOTA-1017) e com 403 sem permissão. |
+
+Jornada 3: substituição (NF-R70 a NF-R75).
+
+| Legado | v2 |
+|---|---|
+| Impedimentos em ordem; primeiro que vale impede (erro 341, WS 941), por exemplo "A DSPREST &lt;n> já está cancelada." (NF-R70, `CalculoNFSe.vb:814-886`). | `nfse/substituicao` com os mesmos impedimentos e mensagens (entrega NOTA-816). |
+| Competência da substituída a partir de 01/01/2026: "Substituição não permitida para DSPREST cuja prestação de serviço ocorreu a partir de 01/01/2026. Proceda com o cancelamento da DSPREST e nova emissão." | Mensagem mantida (NF-R70). |
+| Retida e aceita: o legado testa a nota nova, a condição nunca vale. | Igual ao legado por padrão; testa a substituída com `nfse.substituicao_bloqueia_retida_aceita` ligada (C-054). |
+| Gera nota nova e cancela a anterior. | `POST /v1/dsprest/{inscricao}/{numero}/substituicao`; também por RPS substituído no arquivo (NOTA-1435) e no `GerarNfse` (NOTA-943). |
+
+## webservices-soap
+
+Jornada 1: recepção de lote (`RecepcionarLoteRps`).
+
+| Legado | v2 |
+|---|---|
+| Cliente envia SOAP 1.1 com `RecepcionarLoteRpsRequest/inputXML` (texto) por TLS com certificado de cliente (WS-R02, WS-R05). | Mesmo contrato; o gateway repassa o certificado (`cmd/api.TestWST04_certificadoDoGatewayNaApiReal`). |
+| Validação comum: certificado, tamanho (E972 se vazio), namespace contendo `ABRASF`, XSD, tipo da mensagem (WS-R17 a WS-R22). | Mesma ordem (WS-R17); XSDs originais embutidos. |
+| Fila MSMQ: grava protocolo e responde `NumeroLote`, `DataRecebimento`, `Protocolo` de 50 dígitos (WS-R30 a WS-R32). | Fila em Postgres; mesmo formato de protocolo e mesma resposta (NOTA-881). |
+| Número do lote inválido: E88; sem CNPJ: E46; duplicado do mesmo CNPJ: E979 (WS-R31). | Mesmos códigos. |
+| Gravação recusada: E980 "Não foi possível processar o lote \{n\}." com "Tente mais tarde." (WS-R33). | Igual. |
+| Consumidor processa um lote por vez (WS-R36); erro de banco devolve à fila (WS-R37). | Vários trabalhadores entre remetentes diferentes (doc, seção 8); lote de 9.999 RPS em fluxo. |
+| Cliente consulta com `ConsultarSituacaoLoteRps` e `ConsultarLoteRps` (WS-R42, WS-R43). | Igual, com E974 "O lote informado não pertence a este prestador." para protocolo de outro remetente (C-NOTA-864-1). |
+
+Jornada 2: `GerarNfse` (WS-R46 a WS-R48).
+
+| Legado | v2 |
+|---|---|
+| Validação comum contra `nfse_pcrj_v01.xsd` (WS-R20). | Igual. |
+| Assinatura do `Rps` verificada (WS-R44) e XML assinado guardado (WS-R45). | `soap/assinatura*.go`, NOTA-834. |
+| Corte do padrão nacional: RPS com data a partir de `InicioPlanoC` recebe E162 (WS-R47). | Mantido (teste `gerarnfse.TestWST23_mensagensDaVerificacao` cita NF-R13). |
+| Processa o RPS pelas regras de emissão e devolve a NFS-e sem assinatura da prefeitura (WS-R57). | Usa a composição, verificação e gravação de `nfse/emissao` (NOTA-924). |
+| Exceção desfaz a transação, envia e-mail e relança (WS-R48). | `soap:Fault` genérico com identificador de correlação (C-071). |
+
+## documentos-nacionais
+
+Jornada 1: obtenção (tarefa 45).
+
+| Legado | v2 |
+|---|---|
+| Timer a cada 5 minutos dispara a obtenção e, de forma independente, a extração (ADR-070 do legado). | Worker agenda cada tarefa; outra do mesmo tipo em execução responde "conflito" (DN-R39). |
+| Calcula `MAX(NSU)` de toda a tabela crua e abre janelas de 50 (DN-R08). | Igual; `TestDNT07` pede janelas a partir de 1000, 1050, 1100, 1150. |
+| `GET municipios/dfe/{nsu}?tipoNSU=DISTRIBUICAO&lote=true` (DN-R02). | Igual, contra servidor local no teste (`TestDNT01`). |
+| 404 ou lote vazio encerram sem erro (DN-R05). | `TestDNT03_FimDosDados`. |
+| 503 e 429 repetem até 5 vezes com 5, 10, 20, 40 s (DN-R06). | `TestDNT04`, `TestDNT05`. |
+| Cada item: base64, GZIP, UTF-8, fábrica e XSD; falha descarta só o item (DN-R11). | Igual; o descartado vai para a quarentena (DN-R12). |
+| Grava crua por NSU, idempotente (DN-R10). | `TestDNT09_Gra...`: uma linha mesmo em paralelo. |
+| Antes dos lotes novos, procura lacunas na janela `max(hoje − 7 dias, 01/01/2026)` (DN-R23, DN-R24). | Mesma janela; limite de 10.000 NSUs por execução (DN-R25). |
+
+Jornada 2: extração (tarefa 46).
+
+| Legado | v2 |
+|---|---|
+| Seleciona pendentes: `NSU > último processado` e `DATA_HORA_GERACAO >= dataCorte` (DN-R26). | `nacional/extracao`; devolvidos da quarentena extraídos pela data da devolução (NOTA-527). |
+| Distribui por trabalhador pelo hash da chave de acesso (DN-R27). | Igual. |
+| Deduplica nota (DN-R33), valida competência mínima `IniExtDocsFiscais` (DN-R38), grava pessoas, DPS e nota numa transação (DN-R30). | `nacional/notas.Gravador.Gravar`. |
+| Eventos mudam a nota; legado fica com o primeiro por NSU (C-006). | Padrão do legado; mais recente com `nacional.evento_mais_recente`. |
+| Marca `CARGA_BASE_PCRJ = 1` (DN-R29); ao fim dispara a carga das visões (DN-R40). | `extracao.TestTarefa46_sucessoCriaACadeiaNacional`. |
+
+## consulta-impressao
+
+Jornada 1: consultar e visualizar uma DSPREST emitida.
+
+| Legado | v2 |
+|---|---|
+| `Consulta.aspx`: abas, inscrição (só as do usuário com a rotina 30400), mês e regime (CON-R01 a CON-R03). | `/contribuinte/notas` com filtros; teste de página no frontend cita CON-R01 a CON-R03 e CON-R08 (`notas/paginas.test.tsx`). |
+| Rótulo "Cotribuinte" na aba Créditos (C-230). | Rótulo corrigido ("Contribuinte"), não fiscal. |
+| `NotasEmitidas.aspx`: filtros (CON-R09), semântica (CON-R10), paginação por posição (CON-R12), resumo do ISS (CON-R13). | `GET .../documentos/emitidos` com `ordem`, `limite` (padrão 100) e `cursor`; resumo calculado uma vez por filtro. |
+| Colunas, "ISS Pago?" e status (CON-R14 a CON-R17); status "Substituida por" com erro de grafia (C-230). | Mesmos textos, grafia corrigida. |
+| Abrir a nota: `NotaPrint.aspx` mostra GIF; botões PDF, XML, cancelar, substituir conforme CON-R32 a CON-R34. | `/contribuinte/notas/[inscricao]/[numero]` em HTML semântico; ações levam a `.../cancelamento` e `/contribuinte/notas/substituicao`. |
+| Quem vê: pela regra do código ou do usuário (CON-R40, `Seguranca.vb:160-205`). | 403 sem dizer se o documento existe; 404 com a mensagem do legado (doc 7.2). |
+| PDF (`PDFPrintPage`) embute a imagem a 150/300 dpi (C-231). | `impresso.pdf` vetorial com fontes embutidas. |
+
+Jornada 2: verificação pública de autenticidade.
+
+| Legado | v2 |
+|---|---|
+| Página pública "Verificação de Autenticidade da DSPREST" com CPF/CNPJ do prestador, número da DSPREST (até 8 algarismos), Código de Verificação (até 9, com hífen) e captcha; botão "Verificar Autenticidade" (CON-R58). | `/verificacao`; `GET /v1/publico/verificacao/desafio` para o desafio anti-robô. |
+| Validações: "CPF/CNPJ do prestador de serviços inválido", "Número da DSPREST não preenchido", "O código digitado não confere com o código da imagem." (CON-R58). | Mensagens do legado mantidas (doc 7.1: "Textos de tela... são os do legado"). |
+| Conferência: "Contribuinte não encontrado."; "Número da DSPREST e Código de Verificação não conferem." (CON-R59). | `POST /v1/publico/verificacao/dsprest` devolve a confirmação mínima e o token do impresso, ou uma mensagem única para os negativos (doc 7.2), para não revelar se o contribuinte existe (C-234). |
+| Código sem hífen, sem espaços e sem distinção de caixa; nota cancelada também é exibida com marca d'água (CON-R59, CON-R52). | Regra mantida (CON-R59). |
+| Conferido: abre a visualização com a regra do código (CON-R61). | `GET /v1/publico/verificacao/impresso.pdf` com o token. |
+| `POST` de outro site com `cpfcnpj`, `nf`, `verificacao` confere sem captcha (CON-R60). | Removido: exige desafio e limite de taxa (C-234). |
+
+## cancelamento-substituicao
+
+Cancelar DSPREST pelo contribuinte (web), decisão automática (spec:175-182).
+
+| Legado | v2 |
+|---|---|
+| Menu da nota, "Cancelar" em `NotaPrint.aspx`; exige `CancelamentoNFe` na inscrição; nota não normal redireciona ao login | Tela `contribuinte/notas/[inscricao]/[numero]/cancelamento`; `GET .../cancelamento` devolve decisão, mensagem, quadro, ação e solicitação vigente |
+| Aviso: "ATENÇÃO! Esta operação, CANCELAR DSPREST, só deverá ser utilizada quando NÃO IMPLICAR A EMISSÃO DE NOVA DSPREST SUBSTITUTA..." | Mesmo texto (regra CAN-R12); erros devolvem o texto do legado (spec:589) |
+| Campo do motivo, obrigatório ("Motivo não informado"), até 2000 caracteres, sem sequência perigosa | Mesmas validações (CAN-R12); não verificado se a mensagem de sequência perigosa é idêntica |
+| Botão "CANCELAR DSPREST"; confirmação "Confirma o cancelamento desta Declaração de Serviços Prestados SEM SUBSTITUIÇÃO?" | `POST` com chave de idempotência obrigatória; uma transação trava a nota |
+| Grava solicitação autorizada com o motivo, cancela a nota, gera crédito e guia da última substituta (CAN-R17 a CAN-R21) | Mesma operação atômica (`Operacao`), canal registrado na solicitação (`canal`, `versao`) |
+| "Documento Fiscal cancelado com sucesso." e, se houve e-mail ao tomador, "Um e-mail foi enviado ao tomador..." | Mesma mensagem; e-mail pela caixa de saída da mensageria depois do commit |
+| Duplo clique leva à visualização da nota | Idempotência pela chave do cliente (`cancelamento.pedidos`) |
+
+Cancelar DSPREST paga ou fora do prazo, decisão manual (spec:183-196).
+
+| Legado | v2 |
+|---|---|
+| Mensagem da verificação (CAN-R05, CAN-R07, CAN-R08), "Sua solicitação será analisada por um Fiscal de Rendas." | Mesmas mensagens vindas da verificação única (CAN-R09) |
+| Botão "SOLICITAR"; confirmação "Confirma a solicitação de cancelamento desta Declaração de Serviços Prestados SEM SUBSTITUIÇÃO?" | `POST` cria a solicitação pendente |
+| "Solicitação cadastrada com sucesso!" e "O número do protocolo gerado é &lt;n>." | Protocolo da identidade `cancelamento.solicitacoes` |
+| Com solicitação pendente: motivo travado e botão "CANCELAR SOLICITAÇÃO" ("Confirma o cancelamento desta solicitação?") | `DELETE /v1/cancelamentos/{protocolo}` |
+| Com solicitação desautorizada: "NOVA SOLICITAÇÃO" | Nova solicitação com protocolo novo; a desautorizada permanece (CAN-T62, sem teste na cob.) |
+| Fiscal: `siga/cancelamento.aspx` autoriza ou desautoriza (status Autorizado, CPF do fiscal, observação) | `POST .../decisao` com a versão lida; 409 se já decidida |
+| Falha: "Erro ao cancelar a DSPREST" | Não verificado o texto equivalente na v2 |
+
+Substituir DSPREST (spec:265-293).
+
+| Legado | v2 |
+|---|---|
+| `substituicaoNota.aspx`: número até 10 dígitos; "Informe um número de DSPREST válido", "DSPREST não encontrada", "Inscrição inválida" | Tela `contribuinte/notas/substituicao` (componente `DSPRESTASubstituir`) |
+| Verificação como NF-R70; "não permitido" mostra mensagem e quadro "Este Documento Fiscal já foi vinculado à guia &lt;guia>... primeiro deve-se CANCELAR esta guia." | `ParametrosSubstituicao.VerificarSubstituicao`, `QuadroGuiaSubstituicao` |
+| Segue para `Nota.aspx` em modo substituição | Emissão em modo substituição; a nova nota grava a solicitação na mesma transação (`Operacao.SubstituirNa`) |
+| Automática: solicitação autorizada sem fiscal e a substituída é cancelada; manual: pendente, nova nota já emitida | Mesmo desfecho; cadeia revisitada a cada autorização (CAN-R24) |
+| Desautorizar deixa as duas notas normais (CAN-R25) | Mesmo comportamento especificado; nenhum desfazer |
+
+## guias-municipais
+
+Emitir guia de ISS da competência (spec:97-160, 203-210).
+
+| Legado | v2 |
+|---|---|
+| `Guias.aspx`: filtro "pendentes" do exercício; vazio: "Nenhuma guia pendente foi encontrada [para o contribuinte ]no Exercício de AAAA" | `contribuinte/guias`; `GET .../guias/pendencias`; mesma mensagem (GM-R07, teste `GuiasContribuinte.test.tsx`) |
+| Abre `GuiaNFSe.aspx` só com `01/MM/AAAA` válida, ano até o corrente, CATRIM do tipo 3 cadastrado; senão volta ao login | `POST .../guias/previas` recusa competência inválida (GM-R08) |
+| Notas pendentes com caixas de tipo de ISS; desmarcar recalcula | Prévia recalculada; seleção como lista de excluídas (GM-R05, GM-R06) |
+| Crédito de ISS (máximo = saldo corrigido), abatimento, incentivo cultural | Campos de crédito e abatimento da prévia (`CampoCreditoDaPrevia`); saldo devedor mostrado sem o campo (GM-R11, GM-T79, GM-T80) |
+| Data de pagamento: "Data deverá ser superior ou igual a dd/MM/yyyy", "Data deverá ser inferior ou igual a dd/MM/yyyy", "Data de pagamento inválida" | Mesmas faixas e mensagens (GM-R15); data levada ao próximo dia útil |
+| Emitir grava `GUIAS`, `GUIAS_RECEITAS`, `GUIAS_NOTASFISCAIS` na transação; total zero nasce quitada (GM-R10, GM-R44) | `POST .../guias` com a prévia e a chave de idempotência; falha desfaz tudo (`TestEmissao_falhaSemEfeitoParcial`) |
+| DARM: "DOCUMENTO DE ARRECADAÇÃO DE RECEITAS MUNICIPAIS" | `GET .../darm.pdf` com o mesmo leiaute (GM-R24) |
+
+Baixa manual pelo fiscal (spec:414-446).
+
+| Legado | v2 |
+|---|---|
+| `siga/baixapagamento.aspx?ID=<guia>`; rotina `BaixaManualGuias` (10107); gravar exige "avançado 1" | Tela `fiscal/guias/[guia]/baixa-manual`; `PUT .../baixa-manual`; prévia do total na data por `GET ... ?data=` |
+| Guia elegível: `STATUS = 0`, sem confissão, sem nota em fiscalização concluída | Mesma elegibilidade; erro "A guia &lt;número> não pode receber baixa manual" |
+| Campos: data, banco, valor, processo (até 20), observação (até 2000) | Mesmos campos; mensagens de data corrigidas (C-110) |
+| "Valor Pago não poderá ser inferior ao valor da guia" (guia quitada) | Mesma regra (GM-R46) |
+| Com baixa existente: "Qualquer alteração nos dados da baixa, irão substituir os valores atuais. Confirma a alteração?" | A nova baixa não apaga a anterior: histórico com a vigente marcada (C-114) |
+| Valor cobre o total: `RPE_BAIXA_MANUAL_NFSE` quita; menor: grava `VALOR_PAGO` e audita `GuiaReemissao` | Mesma regra (GM-R47), auditoria de antes e depois |
+
+## guia-nacional
+
+Emitir a guia nacional de uma competência (spec:249-292).
+
+| Legado | v2 |
+|---|---|
+| Guias de Recolhimento, competência nacional pendente; `GuiaNacional.aspx?Inscricao&Exercicio&Mes` | `contribuinte/guias`: competência tipo 10 na lista de pendências; painel `EmissaoGuiaNacional` |
+| Resumo: notas emitidas e recebidas, receitas, valores; "SELECIONAR NOTAS" | `POST .../guias/nacionais/previas`; notas por `GET .../guias/nacionais/notas` (keyset, abas emitidas e recebidas) |
+| Desmarcar guarda a chave em "excluídas"; confirmar sem nenhuma marcada é recusado (`cvNotas`) | Seleção como lista de excluídas; recusa com a mensagem "Não existem notas fiscais..." (cob.: `TestEmissaoDaAPINoBanco/Previa`) |
+| "Gerar guia": se a quantidade mudou, "A quantidade de notas foi atualizada (de X para Y) desde a visualização. Confira os valores atualizados e emita novamente." | `POST .../guias/nacionais` envia a quantidade exibida; resposta 409 com o mesmo texto (GN-R18) |
+| "Valor do crédito não permitido." e "Valor do abatimento não permitido." | Mesmas recusas |
+| Mesmo conjunto de notas: "As notas selecionadas já estão vinculadas a uma Guia Nacional emitida. Atualize ou consulte a guia existente." | 409 equivalente (GN-R20) |
+| Emissão simultânea: "Já existe uma emissão de guia nacional em andamento para este contribuinte e competência." | Trava por contribuinte e competência (GN-R21) |
+| Quantidade de notas acima de `LimLtGuiaNac`: guia em status 97, tela de acompanhamento | 202 com `Location`; reler a guia até sair de 97 (guia.yaml:851); só se a emissão em segundo plano estiver ligada, senão 501 |
+| DARM-RIO com quadro "01. RECEITA" 129-5 | `.../darm.pdf` |
+
+Competência pendente para a lista (spec:218-233).
+
+| Legado | v2 |
+|---|---|
+| `Guias.aspx` filtro "Pendentes" lista competências nacionais com Plano B ativo e inscrição designada | `GET .../guias/pendencias` inclui tipo 10 com a guia calculada para hoje (spec:652) |
+| Competência quitada pode aparecer como pendente (C-010) | Reproduzido por padrão; `guianacional.pendencia_por_cobertura` desligada |
+
+## creditos-conta-carioca
+
+Consultar créditos de ISS e usá-los na guia (spec:303-368, 427-434).
+
+| Legado | v2 |
+|---|---|
+| `CreditosISS.aspx` (popup 400x350), exige `EmissaoGuia` na inscrição; sem créditos redireciona ao login | Tela `contribuinte/creditos-iss`; `GET /v1/creditos-iss/{inscricao}` (saldo por competência, com e sem correção) |
+| Colunas "Competência", "Valor", "Valor Corrigido"; rótulo "Valores corrigidos até &lt;MMMM/yyyy>" | Mesmas colunas e rótulos (CRE-R27) |
+| Na guia (GN-R24/GM-R11): crédito = saldo FIFO corrigido pela UFIRV, máximo no campo da guia | Campo de crédito da prévia com o máximo; saldo devedor mostrado como crédito negativo |
+| Competência anterior pendente bloqueia o uso (C-013, só em algumas telas) | Igual ao legado por padrão; opção desligada |
+| Guia cancelada: estorno com "Estorno Guia: 0000000000" (GM-R41) | `credito.EstornosDaGuia` |
+| Prescrição em 5 anos, tarefa 35 | Worker; gera lançamento tipo 5 com rastro e aviso (C-102, C-103) |
+
+Solicitar transferência bancária da Conta Carioca (spec:811-905).
+
+| Legado | v2 |
+|---|---|
+| `UtilizarConta.aspx`: fora da janela 01/03/2013 a 11/04/2018, mostra a view "Fim da Conta Carioca Transferência" | Janela reproduzida por padrão (CRE-R41); a tela exibe o encerramento |
+| `ValidarValor`: "O valor da transferência deve ser informado." | Mesma mensagem (CRE-R40) |
+| "O valor da transferência não deve ser superior a R$ \{s\}" (sem ponto final) | Mesma |
+| "O valor da transferência não deve ser inferior a R$ 25,00." (`ValorMinimoTransf`) | Mesma |
+| Prêmio de sorteio só sai por inteiro: "...Prêmios recebidos em sorteios deverão ser transferidos integralmente." | Mesma regra |
+| "Usuário já fez transferência no mês." (inclui canceladas) | Mesma regra; aviso abre o pedido do mês (NOTA-1370) |
+| IR sobre a parcela de prêmio: `valor / 0,7 - valor` (CRE-R47) | Mesma fórmula |
+
+## declaracoes-regimes
+
+#### 1. DSPREST em contingência do Plano B (data de emissão base maior ou igual a `InicioPlanoB`)
+
+| Legado | v2 |
+|---|---|
+| Contribuinte abre `contribuinte/Nota.aspx` e vê o texto de orientação do Plano B (`OrientDSPRESTPlanoB`) (DEC-R06) | `/contribuinte/declaracoes/prestados` mostra os mesmos textos lidos da configuração |
+| Preenche e clica EMITIR (`btEmitir`, `Nota.aspx.vb:1122`) | `POST /v1/nfse/previa` devolve erros e, sem erro, `requerConfirmacaoContingencia` com a mensagem do 460 (DEC-R19) |
+| Regras de dados rodam primeiro; erro real aparece sem o 460 (DEC-R19) | Mesma ordem; só os erros reais, sem o 460 |
+| Sem erro: tela vai à pré-visualização com o ISS calculado e troca os avisos (topo e rodapé) por "ATENÇÃO: A emissão da DSPREST é excepcional e somente deve ser utilizada quando as notas fiscais emitidas pelo Emissor Nacional não estiverem disponíveis na Nota Carioca." (DEC-R20) | Tela repete o aviso e o segundo parágrafo ("Exceção: para os contribuintes obrigados à entrega da DESIF ... a emissão da DSPREST é obrigatória.") |
+| Botão EMITIR vira CONFIRMAR; confirmação do navegador "Confirma a emissão excepcional desta DSPREST em contingência?" | Botão de confirmação; `POST /v1/nfse` sem `confirmacaoContingencia: true` responde 409 `confirmacao_contingencia` |
+| CONFIRMAR registra a confirmação no formulário e reverifica tudo; a confirmação não é gravada | `POST /v1/nfse` com `confirmacaoContingencia: true` reverifica tudo e grava; sem estado entre chamadas |
+| PREVER não pede confirmação nem mostra aviso de contingência; VOLTAR limpa a pendência | Prévia sem bloqueio (DEC-R20); voltar mantém os dados do formulário |
+| Sem confirmação possível (instituição financeira na DES-IF ou pedágio) emite direto (DEC-R13) | Mesma exceção; pedágio fora do grupo 22 vira "requer confirmação" com o 462 (DEC-R21) |
+
+Fonte: DEC-R12, R13, R19 a R21; `Nota.aspx.vb:161-185, 1350-1445`; contrato nfse.yaml:1136, 1177.
+
+#### 2. DSTOM no Plano B (motivo 3: NFS-e nacional sem retenção indicada)
+
+| Legado | v2 |
+|---|---|
+| `contribuinte/nfs/declaracao.aspx` mostra `OrientacaoGeral` só quando não vazio (DEC-R06) | `/contribuinte/declaracoes/tomados`, entrada com o aviso do MEI e as instruções (NOTA-842) |
+| Etapa 1, data de prestação. Mensagens: "Informe uma Data para Prestação do Serviço válida."; futura: "A data de prestação do serviço deverá ser igual ou inferior a data atual..."; mais de 5 anos: "A data de prestação do serviço não poderá ser anterior a 5 anos em virtude do prazo decadencial." (DEC-R31) | `POST /v1/declaracoes/tomados/verificacao` na etapa de prestação; mesmas mensagens; regime pela data de prestação (DEC-R04) |
+| Etapa de identificação: CPF/CNPJ do prestador opcional; vazio é "declaração simplificada" (DEC-R35) | Mesma etapa; vários contribuintes para o CPF/CNPJ levam à lista de escolha |
+| Motivo obrigatório: "---", "Serviços provenientes do exterior (importação)", "Ausência de emissão de NFS-e", "NFS-e Nacional emitida sem a devida indicação de retenção do ISS"; sem escolha: "O Motivo da Declaração deve ser informado." (DEC-R36) | Mesmo conjunto de motivos e mensagem; gravado em `MOTIVO_DECLARACAO` migrado |
+| Motivo 3 pede nº da NFS-e (até 15 dígitos), chave de acesso de 50 dígitos e data de emissão: "A Chave de Acesso deve conter exatamente 50 dígitos numéricos." (DEC-R37) | `dstom.FormaDocumento` com as mesmas mensagens |
+| Duplicidade antes de avançar, por chave e por prestador mais número (DEC-R38) | `tomados.VerificarDuplicidade` na etapa e de novo dentro da transação, sob trava (C-048, não fiscal, corrigido) |
+| Confirmação por motivo (DEC-R39) e gravação; número D_RET por `MAX + 1` (DEC-R37) | `tomados.Repositorio.Gravar`; contador por inscrição em `declaracao.numeracao` (C-047, não fiscal, corrigido por desenho) |
+| VOLTAR da etapa de dados volta à identificação (DEC-R35) | Assistente `AssistenteDSTOM`; rascunho opcional salvo no servidor (NOTA-1110) |
+
+Fonte: DEC-R31, R35 a R39; `NFS/Nota.aspx.vb:355-530, 848-870, 1083-1091, 1210-1258, 1322-1346`.
+
+## retencao-tomador
+
+#### 1. Responsável aceita ou recusa a retenção de uma DSPREST recebida
+
+| Legado | v2 |
+|---|---|
+| Menu "DSPREST Recebidas com Retenção Pendentes de Aceite" (rotina 31920); usuário da Prefeitura vai ao login (RET-R08) | `/contribuinte/retencao/recebidas`; só inscrições ativas com `EmissaoGuia` na lista de permissões; a inscrição do cookie não autoriza |
+| Sem inscrição com permissão: "Não é possível realizar o aceite de Documentos Fiscais com retenção." | Mesma mensagem |
+| Filtros: CPF/CNPJ do prestador ("CPF/CNPJ Inválido"); número exige o CPF/CNPJ: "Preencha o CPF/CNPJ do prestador antes de preencher o número do Documento Fiscal!" (RET-R09) | Mesmos validadores e mensagens |
+| Lista: CPF/CNPJ, número, razão social, ISS, serviço, emissão, competência, "Prazo Aceite/Recusa" = emissão + 30; 100 por página; rodapé "&lt;n> contribuintes", quantidade, soma do ISS e dos serviços (RET-R10) | Mesmas colunas e rodapé; paginação por chave, sem o teto de 10.000 do legado (C-202) |
+| "Aceitar": grava data, `ACEITE_RECUSA = 1`, CPF/CNPJ de quem está logado. "O aceite da DSPREST nº &lt;n> foi registrado com sucesso." (RET-R11) | `POST .../{prestador}/{numero}/aceite`; nota já resolvida responde "DSPREST já aceita ou recusada" e recarrega (o legado ficava mudo) |
+| "Aceitar Todas" aceita as notas da página (até 100); mensagem de sucesso depende só da última (RET-R12) | Aceita todas as do filtro, confirmação com o total, uma transação por nota, relatório por nota (C-201) |
+| "Recusar" abre `RecusaNotaRecebida.aspx` com motivo (8 opções; 8 exige descrição até 50 caracteres) (RET-R15) | Diálogo "Recusar" com os dados da nota e os mesmos validadores |
+| Recusa: `ISS_RETIDO = 0`, responsável vira o prestador, receita 1015; nota sai da lista do responsável e entra na do prestador como "Recusada"; aviso ao prestador (RET-R16, R06) | Mesmo efeito; receita 1015 por padrão, recalculada só com a opção ligada (C-041) |
+| Depois do 30º dia a tarefa 43 registra aceite tácito; antes dela aceite e recusa ainda funcionam (RET-R14, R18) | Idem; prazo não é conferido no aceite (RET-T22) |
+
+Fonte: RET-R08 a R18; `NotasRecebidasRetencao.aspx.vb:52-160, 315-367`.
+
+#### 2. Tomador registra uma denúncia contra um prestador
+
+| Legado | v2 |
+|---|---|
+| Tomador (40801) ou contribuinte PJ (32010) entra em `reclamacao/Registro.aspx`; Prefeitura não registra (RET-R44) | `/tomador/denuncias` ou `/contribuinte/denuncias`; `GET /v1/denuncias/formulario` |
+| Passo 1, prestador: busca por CPF/CNPJ ou por nome/endereço; "Informe pelo menos 3 caracteres do campo nome para realizar a busca." (RET-R46) | `GET /v1/denuncias/prestadores`; busca em duas fases (ADRs `2026-11-25-tomador-busca-do-prestador-pela-amostra`, `...-pela-ordem`) |
+| Passo 2, motivo: "Selecione um dos motivos abaixo."; quatro tipos (recusa de emitir, RPS não convertido, dados incorretos, cancelamento indevido) (RET-R45) | Mesmos quatro, com os textos do "Documento Fiscal" quando a nota nacional está vigente |
+| Passo 3, documento: lista das notas dos últimos 6 meses (3 e 4) ou número e série do RPS (2) (RET-R46) | `GET /v1/denuncias/prestadores/{inscricao}/documentos` |
+| Passo 4: data de prestação ("Infome a data da prestação do serviço", mantém o "Infome"), valor, descrição até 4.000, anexos de até 1 MB e 3 MB no total (RET-R46, R49) | Mesmos campos e mensagens; anexos conferidos pelo conteúdo e guardados fora do banco |
+| "Confirma o registro de sua denúncia?" e gravação; verificações acumuladas: "Já existe uma denúncia para esse Documento Fiscal", limite de 60 dias etc. (RET-R47) | `POST /v1/denuncias/verificacao` e `POST /v1/denuncias`; 6 de 6 casos de R47 com teste |
+| Número `MAX + 1`, status 0 registrada, sem mensagem na trilha (RET-R48) | Número por identidade (C-212); status 0 sem trilha (RET-T65) |
+| Fiscal vê em 11901 e aceita ou arquiva com a rotina 10115 (RET-R53) | `/fiscal/denuncias`; `POST /v1/fiscal/denuncias/{numero}/aceite` e `.../arquivamento` |
+
+Fonte: RET-R44 a R49, R53; `reclamacao/Registro.aspx.vb:186-260, 860-890`.
+
+## fiscalizacao
+
+#### 1. Fiscal responsável inclui documentos numa ficha de fiscalização
+
+| Legado | v2 |
+|---|---|
+| `siga/ConsultaFiscalizacoes.aspx`: filtros e lista das fichas vindas do FISS (FIS-R25, R27) | `/fiscal/fiscalizacoes`; `GET /v1/fiscal/fiscalizacoes` com total em rota própria |
+| Abre a ficha em `DadosFiscalizacao.aspx`: cabeçalho (número, contribuinte, fiscal, status, espécie, períodos) e três abas "DSPREST Emitidas", "DSPREST Recebidas", "DSTOM" (FIS-R15) | `/fiscal/fiscalizacoes/[numero]`; `.../resumo`; a quantidade abre a consulta de notas do SIGA (NOTA-421) |
+| Ficha em status 5: "Atenção! A fiscalização se encontra &lt;status> e não pode ter seus Documentos Fiscais de Serviços alterados." (FIS-R14) | Recusa no servidor com a mesma regra |
+| "Incluir" só para o fiscal da ficha com a rotina 10207 em Avançado 1; senão "Atenção! Apenas fiscal responsável pela fiscalização com o devido acesso pode alterar os Documentos Fiscais de Serviços." | Mesma checagem no servidor (`fiscalizacao.TestFISR14_marcacaoNoServidor`) |
+| Modo filtros ou modo numeração; competência fora do período: "A Inclusão de &lt;visão> só permite competência compreendida dentro do período de fiscalização." (FIS-R16, R17) | `POST .../inclusoes/previa` com os mesmos filtros e mensagens; numeração com "Numeração inválida. Preencha corretamente a numeração seguindo as orientações." |
+| Se os filtros mudaram sem consultar: "Os filtros foram alterados mas a consulta não foi efetuada. Clique em Consultar, verifique os Documentos Fiscais, e então confirme a inclusão dos Documentos Fiscais." (FIS-R19) | A confirmação carrega a chave da prévia; filtros alterados exigem nova prévia |
+| Confirmação do navegador e gravação: trava a ficha (`FOR UPDATE`, espera de 5 s), insere com `Automatica = 0` e o CPF, recalcula a situação (FIS-R20); sem evento de auditoria | `POST .../inclusoes` na transação; evento de auditoria com a consulta usada e a quantidade (C-127, FIS-R96) |
+| Mensagem final "Documentos Fiscais incluídos com sucesso." | Mesma mensagem |
+
+Fonte: FIS-R14 a R20, R96; `siga/DadosFiscalizacao.aspx.vb:548-725`.
+
+#### 2. Contribuinte declara ausência de movimento
+
+| Legado | v2 |
+|---|---|
+| Rotina 31700 em `contribuinte/AusenciaMovimento.aspx`; exercícios do ano da autorização ao ano do mês passado; sem competências: "Não há competências a serem declaradas para esta inscrição." | `/contribuinte/ausencia-movimento`; `GET /v1/contribuintes/{inscricao}/ausencias-movimento` |
+| Validação do mês, em ordem: "O Mês deve ser informado."; "O mês informado deve ser igual ou inferior a &lt;mês passado>."; "Existe movimento em &lt;mês de aaaa>."; "Já existe Confirmação de Ausência de Movimento para &lt;mês de aaaa>." (FIS-R74, R75) | Mesmas regras e mensagens; movimento = DSPREST normal com fato gerador no mês |
+| Sociedade de profissionais vê aviso e não declara (FIS-R76) | Idem |
+| Confirmar grava guia tipo 5 do mês, calculada e quitada com valor zero, e abre o comprovante | `POST` grava a guia tipo 5; "Imprimir Confirmação" na grade e comprovante depois de confirmar (NOTA-614) |
+| Cancelar: "Declaração de Ausência de Movimento de &lt;mês de aaaa> cancelada com sucesso." | `POST .../{guia}/cancelamento` |
+| Servidor da prefeitura não confirma nem cancela: "Usuários da prefeitura não estão autorizados a Confirmar Ausência de Movimento pelo contribuinte." | Mesma recusa |
+| Emissão posterior de DSPREST no mês não cancela a declaração (FIS-R77); conta para a certidão como guia tipo 5 ativa | Mantido |
+
+Fonte: FIS-R74 a R77; `contribuinte/AusenciaMovimento.aspx.vb:56-313`; entregas NOTA-583, 614.
+
+## confissao-constituicao
+
+#### 1. Fiscal cadastra, gera e transmite uma constituição de crédito
+
+| Legado | v2 |
+|---|---|
+| `siga/constituicaocredito/Cadastro.aspx` (12002): gerência (obrigatória), período de 1 a 12 competências do mesmo exercício, Tipo ISS ("Próprio e Retido" padrão), "Excluir as Inscrições do Grupo:", opções de cancelar guias vencidas (marcada) e não vencidas (desmarcada) (CONF-R21) | `/fiscal/constituicoes/nova`; `GET /v1/fiscal/constituicoes/cadastro` |
+| Período de exercícios diferentes: "A constituição de créditos poderá conter de 1 a 12 competências, desde que as competências sejam do mesmo exercício." | Mesma mensagem |
+| "Consultar Débitos": grades por competência (excluídos pelo grupo, incluídos, em guias vencidas, em guias não vencidas) e aviso "Já existe constituição gerada para a gerência e período (ou parte do período) informados." (CONF-R22, R23) | `GET /v1/fiscal/constituicoes/candidatos`; aviso só com sobreposição completa e constituição não cancelada (C-141) |
+| Validação em ordem: "Pelo menos um tipo de ISS deve ser selecionado."; "A Gerência deve ser informada."; cadastro em execução: "O cadastro da Constituição de Crédito &lt;descrição> está sendo executado. Aguarde seu término..." (CONF-R24) | Mesmas mensagens |
+| Confirmação "Confirma o cadastro da constituição de crédito e envio de mensagem para todos os contribuintes selecionados?"; grava status 0 e a tarefa 7; segue para o acompanhamento da tarefa (CONF-R25) | `POST /v1/fiscal/constituicoes` enfileira a tarefa 7; número por sequência (C-153) |
+| Tarefa 7: status 1 Cadastrada, avisos aos contribuintes, remoção automática abaixo do valor mínimo (CONF-R27 a R30); remoção manual em `RemoverContribuinte.aspx` (CONF-R31) | Worker; `POST .../contribuintes/{inscricao}/remocao` com o texto escapado (C-146) |
+| Depois da carência: "Os dados ainda não podem ser gerados. Faltam &lt;d> dias para habilitar a geração dos dados."; processo com 12 dígitos: "O número do Processo deve ser informado com 12 (doze) dígitos."; repetido: "O Número do Processo informado já foi cadastrado previamente no sistema." (CONF-R32) | `POST .../geracao` com a rotina 12002 conferida no servidor (C-145) |
+| Tarefa 1: cancela guias (opções), grava débitos por competência e guias tipo 6, status 2 Gerada (CONF-R34 a R41) | Worker; mesmo efeito, inclusive o cancelamento de guias de removidos (C-140, opção desligada) |
+| "Transmitir para FISS": `GerarProcesso`; sucesso "Processo de Constituição transmitido com sucesso para o Sistema FISS." e status 3 Transferida; falha mostra "Os seguintes erros ocorreram ao transmitir o Processo de Constituição para o Sistema FISS:" (CONF-R43) | `POST .../transmissao`, idempotente (C-154); botão no detalhe (NOTA-1157) |
+| Tarefa 3 diária atualiza status (5 Notificado, 4 Confirmada, 99 Cancelada), baixa e autos (CONF-R44 a R47) | Worker `constituicao_atualizacao.go` |
+
+Fonte: CONF-R21 a R43; `Cadastro.aspx.vb:145-438`; `ConstituicaoCredito.vb:87-419, 1073-1183`; `Dados.aspx.vb:677-728`.
+
+#### 2. Contribuinte consulta o auto de infração e segue ao parcelamento
+
+| Legado | v2 |
+|---|---|
+| `contribuinte/Autos.aspx` (31320), permissão 16 na inscrição; lista as constituições confirmadas, da data de ciência mais recente para a mais antiga (CONF-R56) | `/contribuinte/autos`; `GET /v1/contribuintes/{inscricao}/autos`; rotina 31320 e permissão 16 |
+| Link do auto abre o PDF no FISS (CONF-R57) | `linkAuto` por `NOTA_CONFISSAO_FISS_URL_AUTO` (processo em 12 dígitos); `null` sem variável, processo ou auto |
+| Link de parcelamento leva a chave de sessão do contribuinte ao portal da Fazenda (CONF-R57, R58) | `linkParcelamento` com chave de sessão presa ao IP, gerada uma vez por consulta e só quando um link a usa (ID-R89); sem a chave ou sem o endereço, `acessoParcelamento` é falso |
+| `AutoDetalhe.aspx`: "Quitado" lê só a primeira guia (CONF-R59) | Detalhe lê todas as guias (C-150); `.../autos/{constituicao}` e `.../autos/processo/{processo}` |
+| Portal chama `ConstituicaoCredito.asmx` `VerificarParcelamento` e `ConfirmarParcelamento`; marca `PARCELADO = 1` (CONF-R60, R61) | Serviço SOAP em `soap`; `Repositorio.LerContribuintePorAuto` e `GravarParcelamento`; confirmação repetida não grava e responde sucesso (C-149) |
+
+Fonte: CONF-R56 a R61; `contribuinte/Autos.aspx.vb`; AGENTS.md do domínio.
+
+## mensageria-notificacoes
+
+Jornada A: contribuinte escreve à Prefeitura e o servidor responde (legado `escreverMensagem.aspx`, `lerMensagem.aspx`; v2 `POST /v1/mensagens`, `POST /v1/mensagens/{id}/respostas`).
+
+| Legado | v2 |
+|---|---|
+| Contribuinte abre "Mensagens da Empresa" (rotina 31500) e escolhe a inscrição | `/contribuinte/mensagens`; a caixa lê a sessão e as inscrições com permissão 19, 20 ou 21 (MSG-R22) |
+| Só escreve se `Contato/EnvioMensagens` = 1 (MSG-R07/R08) | `EnvioLiberado` lê o valor do instantâneo vigente da configuração; o servidor ignora a chave (NOTA-1145) |
+| Preenche assunto, texto e, na categoria 18, anexa .pdf/.jpg/.jpeg/.zip até 512 KB (MSG-R28) | Mesmas regras e mensagens; `POST /v1/mensagens/anexos` só confere o arquivo |
+| "ENVIAR MENSAGEM" grava mensagem tipo 4 sem destinatário e manda e-mail ao `EmailAtendimento` (MSG-R11, E08) | `GravarEnvio` grava mensagem, destinatário, anexo e e-mail na caixa de saída numa transação; o e-mail sai pelo worker |
+| Servidor lê em SIGA (11302) e responde (só mensagem tipo 4, MSG-R25) | Resposta por `POST .../respostas` (multipart); abertura ampla só com 11302 (C-317) |
+| Resposta aparece ao contribuinte na caixa de recebidas; primeira abertura grava data e CPF/CNPJ de quem leu (MSG-R23) | Idem; leitura e baixa da pendência na mesma transação (`RegistrarLeituraComBaixa`) |
+
+Jornada B: tarefa 23, mensagens automáticas (legado Oracle; v2 worker).
+
+| Legado | v2 |
+|---|---|
+| Control-M chama `RPE_MENSAGERIA_AUTOMATICA` ~05:45; cria a tarefa 23 (MSG-R33) | Tipo da fila `tarefas` agendado no mesmo horário; `automaticas.Implementacao` no `cmd/worker` |
+| Trava `MENSAGENSAUTOMATICAS_TIPO`; recusa 2 tarefas simultâneas (MSG-R34) | Exclusividade pela fila (índice parcial de execução exclusiva, MD-R35) |
+| Seleciona tipos com `ATIVO = 1` e `DIA` ≤ dia do mês (MSG-R35) | Mesma seleção sobre o catálogo carregado (22 tipos) |
+| Executa o comando SQL guardado em tabela, uma linha = uma mensagem (MSG-R36) | Seleção é código Go por tipo (C-256); uma transação por tipo (C-254) |
+| Grava mensagem tipo 5, categoria 4, destinatário sem inscrição e detalhe; confere três contagens (MSG-R36) | Igual; divergência falha a tarefa com as mesmas mensagens |
+| Tipo 8 chama `RPE_EVENTOS.RPE_GERA_OCORRENCIAS_EVENTOS` (MSG-R42) | Chama o serviço de `incentivo` na mesma transação (NOTA-696) |
+
+## desif
+
+Jornada: instituição envia o arquivo e confirma a declaração (módulo Apuração Mensal).
+
+| Legado | v2 |
+|---|---|
+| Menu só existe com `DESIF.Liberada` (DES-R05); fiscal só lê (DES-R07) | `GET /v1/publico/desif/liberacao`; ação do fiscal recusada (DES-T10, NOTA-869) |
+| Escolhe o arquivo em `ImportaApuracaoMensal.aspx` e clica "Enviar"; remetente é a instituição ou usuário dela por certificado (DES-R06) | `POST /v1/desif/lotes` (multipart, módulo) responde 202 com o número do lote (spec 7.5); mesma conferência do remetente |
+| Fora da janela de funcionamento a gravação é recusada (DES-R08, `Config.vb:1587-1657`) | Mesma janela nas ações do lote e no envio (NOTA-976) |
+| Leitura linha a linha, corte em 250 erros fixo, gravação sem transação única (DES-R18, R19) | Leitura em fluxo; corte pelo parâmetro `MaximoErros` (C-166); publicação tudo ou nada (C-165) |
+| Relatório de envio com ocorrências (DES-R20, R45) | `GET /v1/desif/lotes/{lote}/ocorrencias` (JSON) e `.../texto` |
+| "Verificar": valida, grava `Verificado` ou `Rejeitado`; com alerta novo pede confirmação (DES-R47, `Lote.vb:1177-1224`) | `POST .../verificacao`; o lote Enviado é validado antes de processar (contrato `desif.yaml:807-880`) |
+| "Processar": `RPE_PROCESSA_LOTES` consolida e grava `Processado`; falha grava `E001` (DES-R48) | `POST .../processamento` enfileira o pedido (tarefa 1009); acompanha por `GET /v1/desif/pedidos/{pedido}` |
+| "Confirmar" na consulta de arquivos: cancela a declaração vigente e confirma a nova, em transações separadas (DES-R49, `Lote.vb:1338-1394`) | `POST .../confirmacao`; cancelamento e confirmação na mesma transação (C-163); mensagem de confissão (DES-R65, NOTA-905) |
+| Protocolo é o número do lote (DES-R54) | Mantido |
+
+## simples-nacional
+
+Jornada: da carga da Receita Federal à análise do fiscal.
+
+| Legado | v2 |
+|---|---|
+| Control-M encadeia tarefas 13 (períodos) e 12 (PGDAS e DAF 607) por `RPE_SIMPLES_NACIONAL` (SN-R31, R32) | Tarefas no worker; réplicas em `simples.ext_*` (migrations 00041, 00057, 00061) |
+| Tarefa 24 `RPE_APURACAO` lê a data limite e `[Simples/InicioDARM]` (SN-R33) | `apuracao.Implementacao` com a configuração vigente |
+| Apaga apurações cuja declaração saiu da réplica (SN-R34); carrega PGDAS (SN-R35) e pagamentos (SN-R36) | Passos em SQL na transação da tarefa; empate de pagamentos desempatado por ADR 2026-11-12 |
+| Lê `MVT_NOTASFISCAIS` e soma o lado das notas (SN-R37) | Lê `relatorios.resumo_notas_mensal`; inscrição sem raiz fica fora (C-NOTA-591-3) |
+| Verifica ocorrências em ordem de código, grava tipos de valor (SN-R40 a R43) | `Verificar` função pura em Go; grava em lote; quantidade de ocorrências sempre gravada (C-NOTA-591-1) |
+| Fiscal abre "Análise de Compatibilidade" (11708) e filtra raiz e período (SN-R50) | `GET /v1/fiscal/simples/analise-compatibilidade`; sem raiz usa o resumo mensal (NOTA-608) |
+| Detalha a raiz no livro fiscal e marca "impede certidão" (SN-R49, R56) | Detalhe pelas rotas `/v1/simples/...`; marca na configuração da certidão |

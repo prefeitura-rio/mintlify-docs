@@ -1,0 +1,384 @@
+---
+title: "O que mudou de verdade"
+description: "Melhorias, correções fiscais, diferenças deliberadas, pendências e cobertura de paridade."
+---
+
+A regra de ouro (`AGENTS.md` §1, ADR `2026-11-09-paridade-e-correcoes`): defeito do legado que **altera valor fiscal** (imposto, guia, crédito, pendência, classificação, prazo) é reproduzido por padrão, e a correção fica atrás de uma opção desligada, à espera de aprovação de uma pessoa. Defeito que **não altera valor fiscal** (falha, lentidão, segurança, acessibilidade, UX, mensagem) é corrigido direto. O catálogo tem 380 correções (`docs/modernizacao/correcoes/`): 58 fiscais, todas aguardando aprovação, e 322 não fiscais, todas corrigidas.
+
+## 2.1 Melhorias para quem usa
+
+- **Entrar.** O login passa a ser da Identidade Carioca (Keycloak). Some a Senha Web guardada no banco do sistema, que era cifrada de forma reversível, com limite de 10 caracteres (C-021; ID-R23). A recuperação de senha responde igual exista ou não a conta, e mascara o e-mail (C-026; ID-R29, ID-R44). Códigos de ativação expiram em 24 h e valem uma vez (C-027; ID-R46, ID-R48). O login do celular não aceita mais CPF e senha na URL (C-031; ID-R91).
+- **Perfis por inscrição.** O tipo de acesso (master, contador, usuário autorizado) é calculado para cada inscrição. O legado calculava só para a primeira da lista e aplicava a todas (C-029; ID-R64).
+- **Emissão.** O número da nota sai de um contador por inscrição, com a mesma sequência, no lugar de `MAX + 1` com trava na nota 1, que colidia em emissões simultâneas (C-019; MD-R12). O mesmo vale para a DSTOM de série `D_RET` (C-047; DEC-R37). Falha ao ler permissões deixa de liberar a emissão sem RPS (C-037; NF-R60).
+- **Notas nacionais.** O NSU passa a ser `bigint`; o legado lia como inteiro de 32 bits e falharia depois de 2.147.483.647 (C-051; DN-R08). Os códigos de erro repetidos para regras diferentes (316, 340, 397, 398 na tela; 957, 978, 986, 987 no WS) são mantidos, e a v2 grava o identificador interno da regra no log (C-036; NF-R48).
+- **Consultas.** Listagens paginadas por chave e índices por consulta quente. Exemplos: livro e consultas da DES-IF (C-172; DES-R76) e análise do Simples, que varria 11,9 milhões de linhas (C-273).
+- **Administração.** A tela de configurações não mostra mais em claro a senha do certificado da prefeitura (C-061; ADM-R33). O botão "Interromper" só aparece para tarefa em execução (C-064; ADM-R13).
+- **Acessibilidade e texto.** Design system com WCAG 2.2 AA, VLibras e preferências de acessibilidade em cookie; textos em linguagem simples, mantendo rótulos e mensagens do legado quando o usuário já os conhece (`AGENTS.md` §8). Âncoras estáveis na FAQ (C-286; PUB-T10).
+- **Operação.** SQL por parâmetros, erros encadeados (C-015), autenticação dos ASMX da intranet que recusa quando a lista de tokens está vazia (C-024; ID-R88), token de sessão sem segredo do usuário (C-025; ID-R89), trilha de auditoria das requisições mantida (ADR `2026-11-13-sessao-de-auditoria-da-requisicao`).
+
+Fonte: arquivos `docs/modernizacao/correcoes/C-*.md` (o campo "Estado" de cada um diz como foi corrigido). "Corrigido" é o que o catálogo declara; este documento não reexecutou os testes.
+
+## 2.2 Correções que alteram valor fiscal: reproduzidas por padrão, correção desligada
+
+Em produção da v2, enquanto a pessoa responsável não aprovar, estes 58 comportamentos do legado **continuam iguais**. A coluna "Opção" é a chave que liga a correção (ou, onde o catálogo não traz a chave, o que o arquivo diz). Estado de todas: aguardando aprovação.
+
+| Id | Defeito do legado (a v2 reproduz por padrão) | Opção que liga a correção |
+|---|---|---|
+| C-001 | PL/SQL lê MV congelada por sinônimos sem prefixo (dados de 23/09) | não se aplica: a v2 não usa MVs do Oracle; regra efetiva em `docs/paridade/guia-nacional.md` |
+| C-003 | Tarefas 52 e 53 paradas; SIGA lê MV desatualizada | `credito.cancelamento_automatico` |
+| C-004 | Divergência de `CENARIO_EXIGIBILIDADE` no ISS retido e armadilha de 7 dias no cenário -1 | `guianacional.cenario_corrigido` |
+| C-005 | Receita da guia substituta 1090 deveria ser 1287 no Simples retido | `guia.receita_simples_retido_1287` |
+| C-006 | Ordem de eventos: VB fica com o primeiro por NSU, PL/SQL com o mais recente | `nacional.evento_mais_recente` |
+| C-009 | Quarentena nunca devolve documentos (reavaliar por versão do parser) | `nacional.reavaliar_quarentena` |
+| C-010 | Competências quitadas exibidas como pendentes | `guianacional.pendencia_por_cobertura` |
+| C-011 | `cmdCreditoNN` usa `MAX(GUIA) WHERE STATUS <> 99`; `MVT_GUIAS_NOTAS_NACIONAIS` usa `MAX(GUIA)` sem filtro | `credito.guia_ativa_unificada` |
+| C-012 | Receita 1015 emitida para contribuinte de economia mista (deveria ser 1279) | `guia.receita_economia_mista_1279` |
+| C-013 | Uso de crédito não bloqueado por competência anterior pendente | `credito.bloqueio_competencia_pendente` |
+| C-014 | Documentos nacionais inválidos no XSD descartados e redetectados a cada ciclo | ver C-009; a quarentena |
+| C-034 | ISS "calculado" arredondado (`ValorISSCalculado`) usado na guia DAS e na conferência do ISS retido do `GerarNfse`, enquanto o ISS gravado da nota é truncado: diferença de R$ 0,01 | `nfse.iss_calculado_truncado` |
+| C-040 | Valor não numérico no arquivo de RPS vira 0 sem erro (dedução, desconto ou retenção somem e o ISS muda) | `nfse.lote_valor_invalido_recusado` |
+| C-041 | Recusa da DSPREST retida grava receita 1015 fixa, sem considerar economia mista (1279), Sociedade de Profissionais (1040) ou Simples | `nfse.receita_recusa_recalculada` |
+| C-045 | Data de Ativação do MAN carregada e nunca aplicada: a guia nacional não usa `InicioMAN` como limite superior das competências, como pede o FSD de marcos temporais | `guianacional.limite_man` |
+| C-046 | Celular grava DSPREST do Plano B em contingência sem a confirmação e sem as verificações de substituição e de usuário (só olha a lista de erros, vazia quando a verificação pede confirmação) | `declaracao.celular_verificacao_completa` |
+| C-054 | Impedimento de substituir DSPREST retida e aceita testa a nota substituta (ainda sem aceite) em vez da substituída: a retida aceita pode ser substituída | `nfse.substituicao_bloqueia_retida_aceita` |
+| C-083 | Centralizador histórico do lote da DES-IF escolhe a versão de início mais recente, contra o comentário do código ("mais antigo") | `desif.centralizador_historico_mais_antigo` |
+| C-087 | Inscrição cuja gerência (ou gerência de constituição) não está em `MV_GERENCIAS` não é encontrada nas leituras por inscrição, documento e raiz (`INNER JOIN`), embora o cache nacional a encontre: o tomador fica sem inscrição e a nota sem responsável | `cadastro.inscricao_sem_gerencia_visivel` |
+| C-097 | Recusa da retida aceita depois do prazo de aceite (30 dias) enquanto a tarefa 43 não registrou o aceite tácito: o ISS passa ao prestador | `cancelamento.recusa_no_prazo` |
+| C-100 | Reenvio em lote de DSTOM cancelada com os mesmos dados cancela a anterior sem a verificação de cancelamento: o prazo de 30 dias da DSTOM do Legado não é aplicado | `cancelamento.lote_dstom_verifica_prazo` |
+| C-121 | Inclusão por numeração de DSPREST recebida na fiscalização não exige retenção (a ajuda da tela promete "com retenção"): nota sem retenção marcada na ficha do tomador passa a bloquear o prestador | `fiscalizacao.inclusao_recebida_exige_retencao` |
+| C-130 | Situação de fiscalização da nota recalculada só com a ficha alterada: excluir a nota de uma ficha a zera mesmo marcada em outra, e atualizar ficha em andamento rebaixa nota que outra ficha concluiu | `fiscalizacao.situacao_todas_fichas` |
+| C-131 | Ficha que passa de "em andamento" direto a "interrompida com encerramento" mantém as marcações e deixa as notas como fiscalizadas (situação 2) | `fiscalizacao.interrompida_encerrada_desmarca` |
+| C-132 | Ficha encerrada continua alterável pelo fiscal responsável com Avançado 2, contra o FSD (encerrada não muda mais) | `fiscalizacao.encerrada_imutavel` |
+| C-133 | Ocorrências 4, 5 e 6 da certidão avaliadas por uma visão única quando qualquer uma está ativa: desativar só uma não tem efeito | `fiscalizacao.certidao_ocorrencias_4a6_separadas` |
+| C-140 | Geração da constituição cancela as guias (vencidas ou não, conforme as opções) também dos contribuintes removidos, manualmente ou pelo valor mínimo, mas não constitui os débitos deles: as notas ficam sem guia | `confissao.cancelar_guias_so_incluidos` |
+| C-142 | Atualização diária das constituições numa só transação: um status do FISS inválido ou uma confirmação sem data de ciência em qualquer constituição desfaz as baixas e transições de todas | `confissao.atualizacao_isolada` |
+| C-157 | Quitação da confissão de débito falha inteira (-20010) quando a guia de Sociedade de Profissionais de origem já foi quitada ou paga depois da confissão | `confissao.quitacao_ignora_origem_quitada` |
+| C-159 | Processo de confissão cancelada não se confessa de novo pelo `ConfissaoDebito.asmx`: a conferência do total soma as guias canceladas (a carga do passivo aceita) | `confissao.reconfissao_processo_cancelado` |
+| C-160 | DES-IF: no arredondamento truncado, o terceiro limite de compensação (`EM105`) usa `trunc(ISS × Percentual_Indebito)` em vez de `trunc(saldo × Percentual_IndebitoMontante)` | `desif.limite_compensacao_montante_truncado` |
+| C-161 | DES-IF: `EM069` compara o CNPJ unificador com ele mesmo; na consolidação dependência + alíquota qualquer 0440 da alíquota satisfaz | `desif.em069_por_unificador` |
+| C-162 | DES-IF: `EC024` (créditos do balancete × partidas) só confere linhas com débito maior que zero | `desif.ec024_todas_as_linhas` |
+| C-173 | DES-IF: `EM105` do montante em banco tira do denominador as linhas com retido ou incentivo zero (gravados nulos, soma sem `COALESCE`) | `desif.em105_montante_com_zeros` |
+| C-180 | Exclusão de declaração de remessa grava o estorno da saída com a origem (estoque/obra) da obra de **destino**: de estoque para obra o estorno fica com origem 1 e obra nula e não volta a nenhum saldo; de obra para estoque volta ao saldo do estoque e não ao da obra | `remas.estorno_saida_pela_origem` |
+| C-181 | Declaração de remessa (NRME) não é excluível pela tela: o botão depende de o documento poder ser excluído, o que é falso enquanto a sua única declaração está aberta; só o lote TXT (status 2) a exclui | `remas.excluir_remessa_na_tela` |
+| C-182 | Saldo dedutível da obra na competência subtrai só as deduções do próprio mês, não as dos meses anteriores: material que entra depois do mês cobre dedução do mês (latente: controle desligado em produção) | `remas.saldo_periodo_acumulado` |
+| C-183 | Conferência da dedução pelo saldo da obra usa a competência da nota (mês seguinte no ISS retido, saldo total com competência em aberto), mas o vínculo grava a dedução no mês da data base (latente: controle desligado em produção) | `remas.competencia_validacao_igual_vinculo` |
+| C-207 | Retenção de fornecedores lista e emite guia pelo tomador da nota, não pela inscrição responsável: o tomador recolhe a retida cujo responsável é o intermediário | `retencao.guia_fornecedor_pelo_responsavel` |
+| C-214 | Guias virtuais de tipo 7 da administração municipal agrupadas também por receita, mas as notas vinculadas só por competência e responsável: com duas receitas, a primeira guia leva todas as notas e o valor de uma receita, a segunda fica com valor e sem notas | `retencao.guia_adm_municipal_por_receita` |
+| C-260 | `VALOR_CALC_DED_RED_IBSCBS` da nota nacional recebe o `vCalcReeRepRes` (valor de reembolso, repasse e ressarcimento) em vez do `vCalcDedRedIBSCBS` do XML | `nacional.ibscbs_ded_red_do_xml` |
+| C-266 | Apuração do Simples só reverifica as competências que mudaram na execução: a ocorrência 50/51 (receita acumulada no ano acima do limite) de um mês posterior não aparece nem some quando um mês anterior do mesmo ano muda | `simples.apuracao_reverifica_acumulado` |
+| C-267 | Limpeza da apuração do Simples zera os campos de notas da competência que ficou sem notas, menos `VALOR_ISSDARM_NOTA`: o ISS DARM antigo continua e pode gerar a ocorrência 60 (136 apurações em 2026-11-12) | `simples.apuracao_zera_iss_darm` |
+| C-280 | Incentivo cultural: o utilizado que limita a receita `8230` na guia conta as guias em processamento (status 97), enquanto a consulta do fiscal as exclui; os dois mostram saldos diferentes | `incentivo.utilizado_sem_em_processamento` |
+| C-283 | Sorteio: a finalização lança no extrato da Conta Carioca todo premiado sem extrato até o limite, sem olhar o status: o premiado cancelado pelo fiscal também é creditado, e a conferência de quantidade e valor conta os cancelados (nenhum cancelamento em produção) | `incentivo.extrato_sem_premiado_cancelado` |
+| C-284 | Sorteio: nenhum código grava `CUPONS.DATA_CANCELAMENTO` (nula nas 686 mi linhas), embora associação e apuração só considerem números não cancelados: o número de uma DSPREST cancelada depois de numerada continua concorrendo e pode ser premiado | `incentivo.cupom_cancelado_com_nota` |
+| C-305 | Incentivo cultural: o valor pago (`V_PAGAMENTOS_RECEITAS`) conta, na receita `8230` de 2017 em diante, o pagamento de guia em processamento (97), abortada (96) ou de outro status fora de normal e quitada, porque a visão em produção só tira a cancelada (`g.STATUS <> 99`); o script versionado no legado já tem `g.STATUS IN (0, 1)` (ADR-085 do legado), não aplicado em produção | `incentivo.valor_pago_so_guia_ativa` |
+| C-312 | Leitura das notas dos eventos em blocos de 100 sem deduplicar a chave: a nota cujos eventos caem em blocos diferentes do lote vai mais de uma vez à apuração dos créditos das notas canceladas (crédito de ISS e guia substituta em dobro), e a nota repetida no mesmo bloco é anunciada como "chave de acesso inexistente" | `nacional.nota_unica_no_gatilho_de_creditos` |
+| C-314 | Baixa manual da guia nacional: a fiscalização que barra a baixa (`GuiaItem.Fiscalizacao`) lê só as DSPREST e as DSTOM da guia, então a guia nacional cuja nota nacional está em fiscalização concluída/encerrada (`FISCALIZACAO = 2`) recebe a baixa e é quitada | `guia.baixa_manual_fiscalizacao_nacional` |
+| C-326 | Importação do arquivo de alteração de competência: a linha cujo CPF/CNPJ não tem inscrição no cadastro não é recusada; o laço de busca não limpa a variável do prestador, e o número da DSPREST é procurado na inscrição escolhida na linha anterior (na primeira linha, na inscrição 0, recusada com a 337), que pode ter a competência alterada sem estar no arquivo | `competencia.arquivo_prestador_da_linha` |
+| C-NOTA-526 | Certidão: PGC da DES-IF descartado ou cancelado deixa de ser candidata à DIC quando a instituição tem algum PGC entregue, de qualquer competência | `fiscalizacao.certidao_pgc_entregue_na_competencia` |
+| C-NOTA-543-2 | DES-IF: `EM005` a `EM008` não conferem o 0440 sem incentivo de conta (zero gravado nulo) contra os incentivos do 0430 | `desif.em005_incentivo_do_subtitulo_zero` |
+| C-NOTA-553-2 | DES-IF: o `ED069` recusa a dependência inscrita de raiz alfanumérica, porque o `sf_ValidaCNPJ` só aceita algarismos | `desif.ed069_cnpj_alfanumerico` |
+| C-NOTA-586 | O resumo de débitos do livro fiscal mostra a guia paga a menor pelo valor inteiro dela em vez do saldo a pagar (a complementar calculada é descartada) | `relatorios.livro_debitos_complementar` |
+| C-NOTA-783-1 | DES-IF: o `EA012` não confere a conta do 0430 no balancete do Demonstrativo confirmado, só a dependência | `desif.ea012_pela_conta_do_balancete` |
+| C-NOTA-783-2 | DES-IF: o `EA021` junta a dependência ao demonstrativo sem a instituição e compara a linha com o balancete de outra dependência | `desif.ea021_da_instituicao` |
+| C-NOTA-812 | Transmissão ao FISS com Status diferente de 1 e Erros vazio vira sucesso: a constituição fica Transferida sem o FISS ter aceitado o processo | `confissao.fiss_recusa_sem_erros` |
+| C-NOTA-942 | DSTOM sem retenção enviada pelo arquivo de lote no período nacional escapa do 441, porque o regime sai da data de prestação, que o lote só preenche na retida | `declaracao.lote_dstom_sem_retencao_441` |
+
+## 2.3 Diferenças deliberadas em relação ao legado
+
+| Diferença | O que muda | Fonte |
+|---|---|---|
+| Sem Materialized Views do Oracle | Dados que o legado lia de MVs congeladas (C-001, C-003) passam a ser lidos direto, com regra efetiva em GN-R48 e GN-R39. Replicações por DB link viram ingestões explícitas do worker | ADR `2026-11-09-integracoes-externas-em-sombra`; `correcoes/C-001.md` |
+| Senha Web | Não é migrada nem mantida: a autenticação é do Keycloak. A migração das contas é decisão de produto posterior | ADR `2026-11-09-identidade-e-autorizacao` |
+| Fila de tarefas | Mesmos tipos de tarefa e códigos do banco, mas reserva por `SKIP LOCKED` no lugar de `FOR UPDATE NOWAIT`; falha desfaz todo o trabalho da tarefa; sem nova tentativa por padrão, como o legado | ADR `2026-11-10-fila-de-tarefas`; ADM-R08, ADM-R18, ADM-R50 |
+| Retornos de "Consulta pública" | Resposta igual para "contribuinte não encontrado", "não conferem" e limite excedido, com desafio anti-robô e limite de taxa | `correcoes/C-044.md` e C-NOTA-382; CON-R58 a CON-R60; ADR `2026-11-21-verificacao-publica` |
+| Impressão | PDF vetorial no lugar do DynamicPDF | ADR `2026-11-11-impressao-pdf-vetorial` |
+| Menu | Catálogo de rotinas na ordem e nos nomes do legado, filtrado pelo que `GET /v1/eu` permite, e só com as rotinas que já têm tela | `frontend/src/components/features/cabecalho/menu-das-areas.ts` (cabeçalho); `Rotinas.vb:430-760` |
+| Cálculo | Decimal exato, sem ponto flutuante | ADR `2026-11-10-calculo-nfse-decimal-exato` |
+
+## 2.4 O que ainda não foi portado ou não foi aprovado
+
+Jornadas do legado que a v2 ainda não tem (confirmadas pela ausência de rota no contrato e de página no frontend na `main` de 10/12/2026, segundo a leitura de cada domínio; detalhe na seção 4):
+
+| Jornada do legado | Regras | Status | Fonte |
+|---|---|---|---|
+| Prestadores Autorizados (rotina 10202, `siga/Prestadores.aspx`) | CAD-R98 a CAD-R108 (as 11 regras de cadastro sem teste) | não portado | `docs/paridade/cadastro.md`; cobertura gerada |
+| Retenção de fornecedores (`contribuinte/fornecedores.aspx`, `guiafornecedor.aspx`) | RET-R31 a RET-R34 | não portado (sem rota, sem página, fora do menu) | `docs/paridade/retencao-tomador.md` |
+| Créditos de IPTU, Solicitações de Abatimento, devolução anual e expiração anual de créditos | CRE-R116 a CRE-R170 (55 regras sem teste) | não portado (inferido: nenhum teste ou código cita as regras) | `docs/paridade/creditos-conta-carioca.md` |
+| Resumo por Serviço, Análise Incentivo Cultural e Educação, Livro Fiscal Eletrônico (10308) | REL-R150 a REL-R194 (45 regras sem teste) | não portado | `docs/paridade/relatorios-livro-fiscal.md` |
+| DES-IF: cadastro de parâmetros; Incentivo: cadastro do sorteio | DES-R68, R70, R71 | parcial: o contrato só tem leitura (`GET`) | `desif.yaml`; `incentivo.yaml` |
+
+Várias especificações têm a seção 11 ("Estado na v2") congelada e **desatualizada** em relação às entregas e à cobertura gerada (emissão NF-R70 a NF-R79, retenção, créditos, guias, mobile-público). Vale a cobertura gerada e o contrato, porque são produzidos do código (ver seção 4).
+
+Estado das regras de produção que impedem virar a chave (segurança), pelo threat model da v2 (`docs/modernizacao/seguranca/threat-model.md`, seção 6): o e-CNPJ do Município e a senha estão no repositório do legado e devem ser tratados como comprometidos (L01, NOTA-1191); falta limite de saída de rede e WAF (L02, L03); a autorização por objeto nunca foi testada por fora, de ponta a ponta, e o pentest nunca rodou (L05, L11); faltam o tratamento LGPD, os segredos de produção e o realm de login de produção (L06, L07, L09). Este documento não repete valor de segredo algum.
+
+## 2.5 Cobertura de paridade (gerada)
+
+Gerada com o gerador do próprio repositório (`tools/paridade`, `go run`, que só lê arquivos), sobre a `main` de 10/12/2026 (`206b127f`). Uma regra tem teste quando algum teste cita a regra ou um caso dela.
+
+| Especificação | Sigla | Regras | Com teste | Sem teste | Casos | Casos com teste | Entregas |
+|---|---|--:|--:|--:|--:|--:|--:|
+| `administracao-tarefas` | ADM | 52 | 52 (100%) | 0 | 77 | 65 (84%) | 9 |
+| `cadastro` | CAD | 108 | 97 (89%) | 11 | 139 | 101 (72%) | 14 |
+| `cancelamento-substituicao` | CAN | 40 | 40 (100%) | 0 | 70 | 69 (98%) | 11 |
+| `confissao-constituicao` | CONF | 65 | 65 (100%) | 0 | 83 | 82 (98%) | 26 |
+| `consulta-impressao` | CON | 68 | 68 (100%) | 0 | 104 | 96 (92%) | 55 |
+| `creditos-conta-carioca` | CRE | 168 | 113 (67%) | 55 | 188 | 113 (60%) | 48 |
+| `declaracoes-regimes` | DEC | 63 | 63 (100%) | 0 | 115 | 108 (93%) | 8 |
+| `desif` | DES | 90 | 90 (100%) | 0 | 79 | 77 (97%) | 25 |
+| `documentos-nacionais` | DN | 43 | 43 (100%) | 0 | 62 | 62 (100%) | 2 |
+| `emissao-nfse` | NF | 120 | 120 (100%) | 0 | 106 | 103 (97%) | 25 |
+| `fiscalizacao` | FIS | 96 | 96 (100%) | 0 | 88 | 88 (100%) | 26 |
+| `guia-nacional` | GN | 48 | 48 (100%) | 0 | 90 | 86 (95%) | 8 |
+| `guias-municipais` | GM | 48 | 48 (100%) | 0 | 87 | 86 (98%) | 20 |
+| `identidade` | ID | 97 | 92 (94%) | 5 | 146 | 94 (64%) | 34 |
+| `incentivo-sorteio-eventos` | INC | 61 | 61 (100%) | 0 | 74 | 71 (95%) | 25 |
+| `mensageria-notificacoes` | MSG | 70 | 70 (100%) | 0 | 69 | 58 (84%) | 28 |
+| `mobile-publico` | PUB | 58 | 56 (96%) | 2 | 66 | 62 (93%) | 32 |
+| `modelo-de-dados` | MD | 39 | 39 (100%) | 0 | 38 | 31 (81%) | 1 |
+| `relatorios-livro-fiscal` | REL | 131 | 86 (65%) | 45 | 106 | 52 (49%) | 35 |
+| `remas` | REM | 51 | 51 (100%) | 0 | 80 | 73 (91%) | 8 |
+| `retencao-tomador` | RET | 60 | 56 (93%) | 4 | 126 | 119 (94%) | 26 |
+| `simples-nacional` | SN | 65 | 65 (100%) | 0 | 82 | 79 (96%) | 19 |
+| `webservices-soap` | WS | 77 | 75 (97%) | 2 | 88 | 88 (100%) | 20 |
+| **Total** | | **1718** | **1594 (92%)** | **124** | **2163** | **1863 (86%)** | **505** |
+
+Leitura: 124 regras não têm teste que as cite. Concentram-se em créditos (55), relatórios e livro fiscal (45), cadastro (11), identidade (5), retenção (4), mobile-público (2) e web services (2). Fonte: `tools/paridade/saida/README.md`, gerado.
+
+## 2.6 O que a v2 faz diferente, por domínio
+
+Diferenças deliberadas e pendências de cada domínio, com o id da correção ou do ADR. Fiscal = correção atrás de opção desligada; não fiscal = corrigida direto.
+
+### identidade
+
+- Autenticação saiu do código e foi para o Keycloak (Identidade Carioca): ADR 2026-11-09-identidade-e-autorizacao e 2026-11-09-identidade-paridade-v2. Mudam senha, hash, tentativas, captcha, recuperação, sessão e certificado (spec §11.2).
+- Correções, todas **não fiscais**, corrigidas direto (nenhuma atrás de opção): C-018 (CNPJ alfanumérico), C-021 (senha cifrada de forma reversível), C-022 (uma linha por tentativa), C-023 (revogação ICP), C-024 (token vazio aceito), C-025 (SessionKey), C-026 (enumeração de contas), C-027 (códigos sem validade), C-028, C-029, C-030, C-031, C-313.
+- Decisões de pessoa em aberto (spec §11.3): P1 entrada de CNPJ, P2 migração das 2,44 milhões de senhas, P3 Receita/PROVI, P4 troca aos 45 dias, P5 captcha. A spec diz que nenhuma bloqueia a especificação, mas as entregas 7, 8, 11 e 12 dependem delas.
+- Não portado ou parcial: ID-R40 (liberação por contabilista), ID-R89 (SessionKey), integração PROVI (não verificado), ID-R13 (senha de teste, retirada de propósito).
+
+### cadastro
+
+- Minha Conta vira troca de contexto na mesma sessão (CAD-R48). E-mail de NFS-e muda o formato do link (ADR 2026-11-22-cadastro-troca-do-email-nfse).
+- C-018 (não fiscal, corrigido por desenho): CPF/CNPJ só como texto; C-080 e C-086: auditoria nova de autorizações e benefícios (não fiscais, corrigidas direto); C-085: sem sondagem `http` do CEPOM Web. Spec §4 e §11 não registram correção de regra fiscal nesta especificação (não verificado em `C-*.md`).
+- CAD-R83: só a borda cadastral das telas de retenção, calendário e TFE; regras ficam em outros domínios.
+- Não portado: Prestadores Autorizados (CAD-R98 a R108). Parcial: candidatos a inscrição de ofício (só API) e cargas 9, 10, 11, 34 (executor declarado, não verificado).
+
+### mobile-publico
+
+- Site móvel separado eliminado (PUB-R58): máscaras por navegador (PUB-R43) e `viewport` fixo na impressão (PUB-R47) não são reproduzidos. Mudanças de endereço por 308 (ADR 2026-11-12-mobile-publico-paridade-v2).
+- Catálogo (spec §12): C-285 a C-298, todas **não fiscais**, corrigidas direto (nenhuma atrás de opção). Nenhuma altera imposto, guia, crédito, pendência ou classificação (spec §12). Já catalogadas: C-085, C-026, C-031, C-091, C-098, C-099; C-046 é fiscal (Plano B, em declaracoes-regimes).
+- Parcial ou não portado: painel MPE (C-295), `placar.aspx` e `GravarLocalizacaoContribuinte.aspx` (404), `ccnfse.aspx` (404), `BuscaCEP.htm` (virou componente).
+
+### administracao-tarefas
+
+- Alterar configuração por API com histórico, motivo e auditoria (ADM-R32): melhoria sem equivalente no legado. Não altera valor fiscal por si; é um mecanismo (não fiscal). Sem número C-* encontrado para isso na spec (não verificado).
+- Disparo manual por tipo e auditoria de disparo/interrupção/download de log (ADM-R51): novos.
+- Tarefas desligadas por decisão: 13 tipos `ExecutorInativo` (ex.: 58 estatísticas do Oracle, motivo `motivoEstatisticaOrac`); a tarefa 49 na v2 roda uma vez por dia de madrugada "desligada como as demais" (comentário de `catalogo_legado.go`, ADM-R16).
+- Correções citadas pela spec §7 nas telas: C-061, C-064, C-067, C-069 (não conferidas nesta leitura).
+- Não portado: tarefa 25 (baixa por apuração do Simples) e 42 (exclusão de lotes RPS inválidos) como `ExecutorNaoImplementado`; 59 substituída pelo monitor.
+
+### emissao-nfse
+
+| Mudança | Id | Tipo | Estado |
+|---|---|---|---|
+| ISS "calculado" truncado na guia DAS e no `GerarNfse` | C-034 (`nfse.iss_calculado_truncado`) | fiscal, atrás de opção desligada | aguardando aprovação |
+| Valor inválido no arquivo recusado em vez de zerado | C-040 (`nfse.lote_valor_invalido_recusado`) | fiscal, atrás de opção desligada | aguardando aprovação |
+| Substituição de retida aceita bloqueada | C-054 (`nfse.substituicao_bloqueia_retida_aceita`) | fiscal, atrás de opção desligada | aguardando aprovação |
+| Receita da recusa recalculada (1279, 1040, Simples) | C-041 (`nfse.receita_recusa_recalculada`) | fiscal, atrás de opção desligada | aguardando aprovação |
+| Receitas da guia substituta no Simples retido e na economia mista | C-005 (`guia.receita_simples_retido_1287`), C-012 (`guia.receita_economia_mista_1279`) | fiscal, atrás de opção desligada | aguardando aprovação |
+| Celular grava Plano B sem confirmação | C-046 (`declaracao.celular_verificacao_completa`) | fiscal, atrás de opção desligada | aguardando aprovação |
+| Importação de competência sem recusar linha sem inscrição | C-326 (`competencia.arquivo_prestador_da_linha`) | fiscal, atrás de opção desligada | aguardando aprovação |
+| Número da NFS-e por contador, não por `MAX+1` | C-019 | não fiscal, corrigido direto | corrigido por desenho |
+| Código de verificação uniforme | C-039 | não fiscal (segurança), corrigido direto | corrigido |
+| Códigos de erro repetidos ganham identificador interno | C-036 | não fiscal, corrigido direto | corrigido por desenho |
+| Falha de permissão não libera emissão sem RPS | C-037 | não fiscal (segurança), corrigido direto | corrigido |
+| Mensagem 401 cita o intermediário; mensagem 327 cita a lei 691/84 | C-038, C-035 | não fiscal, corrigido direto | corrigido |
+| Exportação recusa antes de gerar nota Imune em layout v1/v2 | C-042 | não fiscal, corrigido direto | corrigido |
+| Consulta pública de RPS com limite de taxa | C-044 | não fiscal (segurança), corrigido direto | corrigido |
+| Aviso de retida ao tomador não inscrito | C-203 | não fiscal (mensagem), corrigido direto | corrigido |
+
+Parcial ou não portado: envio de arquivo marcado parcial por falta de verificação do comportamento assíncrono (ver mapa); aceite e recusa só com caracterização aqui (NOTA-858).
+
+### webservices-soap
+
+| Mudança | Id | Tipo |
+|---|---|---|
+| E971 diz "500 Kbytes" | C-070 | não fiscal, corrigido direto |
+| `soap:Fault` genérico sem mensagem interna | C-071 | não fiscal (segurança), corrigido direto |
+| Erros de estrutura do lote voltam no protocolo | C-072 | não fiscal, corrigido direto |
+| Limite por remetente contado no banco | C-073 | não fiscal, corrigido por desenho |
+| Token e origem sem curingas `Like`; lista vazia fecha | C-074, C-024 | não fiscal (segurança), corrigido por desenho |
+| Auditoria da intranet com o resultado real | C-075 | não fiscal, corrigido direto |
+| Revogação de certificado verificada | C-076 | não fiscal (segurança), corrigido direto |
+| `ConsultarNfse` em lote, ordenado e em fluxo | C-077 | não fiscal (desempenho), corrigido por desenho |
+| Protocolo de outro remetente deixa de vazar | C-NOTA-864-1 | não fiscal (segurança), corrigido |
+| Lista de mensagens vazia fora do XSD | C-NOTA-864-2 | não fiscal, corrigido |
+| `GerarNfse` repetia erro de esquema | C-NOTA-924-1 | não fiscal, corrigido |
+| `NotasTomador` deixa de responder lista vazia a acesso negado | C-NOTA-1008 | não fiscal, corrigido |
+| Valor pago do incentivo cultural só conta guia ativa | C-305 (`incentivo.valor_pago_so_guia_ativa`) | fiscal, atrás de opção desligada, aguardando aprovação |
+
+Nenhuma opção fiscal pertence ao WS em si; as de emissão valem também para `GerarNfse` e `RecepcionarLoteRps` (ver `emissao-nfse`).
+
+### documentos-nacionais
+
+| Mudança | Id | Tipo | Estado |
+|---|---|---|---|
+| Evento mais recente decide o status da nota | C-006 (`nacional.evento_mais_recente`) | fiscal, atrás de opção desligada | aguardando aprovação |
+| Quarentena devolve documentos por versão do parser | C-009, C-014 (`nacional.reavaliar_quarentena`) | fiscal, atrás de opção desligada | aguardando aprovação |
+| Nota repetida no gatilho de créditos conta uma vez | C-312 (`nacional.nota_unica_no_gatilho_de_creditos`) | fiscal (créditos) e não fiscal (aviso, corrigido direto) | aguardando aprovação |
+| `VALOR_CALC_DED_RED_IBSCBS` do XML | C-260 (`nacional.ibscbs_ded_red_do_xml`) | fiscal, atrás de opção desligada | aguardando aprovação |
+| Alerta de certificado 90 dias antes | C-050 | não fiscal, corrigido direto | corrigido |
+| NSU de 64 bits | C-051 | não fiscal, corrigido por desenho | corrigido |
+| Falha permanente reconhecida e notificada uma vez por NSU | C-052 | não fiscal, corrigido direto | corrigido |
+| Token e `mode` conferidos antes de qualquer efeito | C-053 | não fiscal (segurança), corrigido direto | corrigido |
+| Certificados fora do repositório | C-017 | não fiscal (segurança), corrigido por desenho | corrigido |
+| Parada entre a reserva e a consulta da janela | C-311 | não fiscal, corrigido direto | corrigido |
+
+Parcial: nenhum item marcado como não portado na cobertura. Em fase de sombra, o contrato com o ADN é provado só contra servidor local (doc, seção 7).
+
+### consulta-impressao
+
+| Mudança | Id | Tipo |
+|---|---|---|
+| Rótulos e status com erro de digitação corrigidos | C-230 | não fiscal (mensagem), corrigido direto |
+| Impressos e visualização como HTML e PDF vetorial, não GIF | C-231 | não fiscal (acessibilidade), corrigido direto |
+| Marca de rastreio com CPF/CNPJ e IP vira identificador opaco | C-232 | não fiscal (segurança), corrigido direto |
+| Discriminação e "Outras Informações" sem corte | C-233 | não fiscal, corrigido direto |
+| Verificação sem captcha por formulário externo eliminada | C-234 | não fiscal (segurança), corrigido direto |
+| PDF do Informe sempre do CPF da sessão | C-235 | não fiscal (segurança), corrigido direto |
+| XML da nota nacional exige rotina de visualização e audita | C-236 | não fiscal (segurança), corrigido direto |
+| Paginação por chave e totais por filtro | C-237 | não fiscal (desempenho), corrigido direto |
+| Recebidos sem inscrição com CNPJ alfanumérico | C-238 | não fiscal, corrigido direto |
+| Título do PDF do TF-e com capa | C-239 | não fiscal, corrigido direto |
+| Compactação da exportação conta canceladas uma vez | C-240 | não fiscal, corrigido direto |
+| Marcação "sem QR code" | ADR de impressão (`2026-11-11-impressao-pdf-vetorial.md`) | decisão de produto, não fiscal |
+
+Nenhuma opção fiscal atrás de chave desligada neste domínio (todas as correções C-230 a C-240 são não fiscais).
+
+Parcial ou mudou: `doc.aspx` parcial (sem rota `/documento`); XML da nota nacional mudou de rota.
+
+### cancelamento-substituicao
+
+- C-090 (e-mail de nova solicitação após desautorização), C-091 (celular regrava a vigente), C-092 (concorrência na decisão), C-093 (lote sem indicar nota), C-094, C-095 (mensagem do impedimento real), C-096 (recusa exige permissão na inscrição responsável), C-098 e C-099 (celular): não fiscais, corrigidos direto, sem opção.
+- C-097 (recusa da retida aceita depois de 30 dias): fiscal; a v2 reproduz o legado por padrão e oferece `cancelamento.recusa_no_prazo`, desligada; estado "aguardando aprovação" (C-097.md).
+- C-054 (impedimento de substituir retida aceita testa a nota errada): fiscal; opção `nfse.substituicao_bloqueia_retida_aceita`, desligada, aguardando aprovação.
+- Celular deixa de ser um sistema à parte: um fluxo responsivo (CAN-R35, CAN-R36, spec:393-410).
+- Parcial: reenvio de RPS cancelado na DSTOM aguarda o registro 40 do arquivo (NOTA-940).
+
+### guias-municipais
+
+- C-110 (mensagens de faixa da baixa manual), C-111 (painel de bancos extintos), C-112 (texto do log), C-113 (cotação IPCAE relida), C-114 (histórico da baixa manual): todas não fiscais, corrigidas direto.
+- C-012 (receita 1015 para economia mista, deveria ser 1279): fiscal; v2 reproduz o legado e oferece `guia.receita_economia_mista_1279`, desligada, aguardando aprovação.
+- Prévia e emissão separadas, com chave de idempotência (spec:612-613), no lugar do recálculo por PostBack.
+- Desempenho: listas por chave e totais mensais pré-agregados (GM-R48); metas em spec:628-638.
+
+### guia-nacional
+
+- Opções fiscais desligadas por padrão, todas "aguardando aprovação": C-001 (regra efetiva sem visões materializadas; não se aplica como opção), C-003, C-004, C-005, C-006, C-010, C-011, C-013, C-280, C-314. Cada uma tem teste dos dois lados (regra 2 do AGENTS.md raiz).
+- Tela: painel dentro de `contribuinte/guias` em vez de página própria; emissão por prévia e chave de idempotência.
+- "O que vê é o que grava" (ADR 059 do legado) passa a ser contrato da API (spec:635-651).
+- Não portado ou parcial: alto volume depende de opção (501 quando desligada, guia.yaml:22).
+
+### creditos-conta-carioca
+
+- C-101 a C-108: todas não fiscais, corrigidas direto (observação da correção, rastro da prescrição, aviso ao contribuinte, titularidade bancária livre, rotina órfã 11506, auditoria de impedidos e abatimentos, appSetting do informe, supervisor no cancelamento da remessa).
+- C-003, C-011, C-013: fiscais, opções desligadas (spec:2762-2767).
+- C-060: número da tarefa de prescrição vem só do banco (não fiscal).
+- CRE-R144, CRE-R152: ajuste do arredondamento da devolução em uma só linha atrás de `credito.devolucao_iptu_ajuste_linha_unica`, desligada (fiscal; spec:2775). CRE-R155: correção do débito feito depois do vencimento prevista na NOTA-1448, desligada.
+- Transferência bancária desligada desde 2018 e reproduzida assim; a v2 mantém a janela.
+- Não portado: Créditos de IPTU, Solicitações de Abatimento, devolução anual e expiração anual (acima).
+
+### declaracoes-regimes
+
+| O que | Tipo | Como a v2 trata | Fonte |
+|---|---|---|---|
+| Celular grava DSPREST do Plano B em contingência sem a confirmação | Fiscal | Comportamento do legado por padrão; correção atrás de `declaracao.celular_verificacao_completa`, desligada, aguardando aprovação | C-046; DEC-R27 |
+| Data de Ativação do MAN carregada e nunca aplicada à guia nacional | Fiscal | Não aplicada; opção `guianacional.limite_man` desligada, aguardando aprovação | C-045; DEC-R07, R60 |
+| DSTOM sem retenção no lote escapa do 441 (regime sai da data de prestação) | Fiscal | Como no legado; opção `declaracao.lote_dstom_sem_retencao_441` desligada, aguardando aprovação | C-NOTA-942; DEC-R70 |
+| Número D_RET e número da declaração por `MAX + 1` sem trava | Não fiscal | Corrigido por desenho (contador por inscrição com trava) | C-047, C-302; DEC-R37 |
+| Duplicidade da DSTOM verificada só na tela, fora da transação | Não fiscal | Corrigido: mesma verificação na transação, sob trava | C-048; DEC-R38 |
+| Impressão em lote do TFE com layout do Legado para DSTOM nacional | Não fiscal | Corrigido: layout pelo regime | C-049; DEC-R44 |
+| Rascunho do assistente da DSTOM | Não fiscal (acréscimo) | Salvo no servidor | ADR `2026-12-01-declaracao-rascunho-dstom` |
+| Não reproduzidos: fluxo de "nota nacional ausente" (DEC-R61), bloqueio total da DSTOM do FSD-948 (DEC-R63), fallback de data inválida (DEC-R64) | Intenção sem código no legado | Registrados e testados como "não vale"; entram só por decisão de produto | DEC §3.6; entrega NOTA-912 |
+
+### retencao-tomador
+
+| O que | Tipo | Como a v2 trata | Fonte |
+|---|---|---|---|
+| Recusa grava receita fixa 1015 | Fiscal | Padrão do legado; `nfse.receita_recusa_recalculada` desligada | C-041; RET-R16 |
+| Recusa fora do prazo e sem conferir a inscrição responsável | Fiscal | Padrão do legado, catalogadas | C-096, C-097; RET-R14 |
+| Guia de fornecedor usa o tomador da nota, não o responsável gravado | Fiscal | Previsto como padrão do legado com opção `retencao.guia_fornecedor_pelo_responsavel` desligada; jornada não implementada | C-207; RET-R34 |
+| C-214 | Fiscal | Citada na especificação como fiscal (padrão do legado, opção desligada); conteúdo não lido (não verificado) | RET §12 |
+| "Aceitar Todas" só da página; teto de 10.000; filtro adicional quebrado; colisão do número; totais; XSS | Não fiscal | Corrigidos direto | C-201 a C-206, C-208 a C-213 |
+| Anexo da denúncia validado só pela extensão e guardado no banco | Não fiscal | Validado pelo conteúdo, guardado no armazenamento de objetos | RET-R49; C-338 |
+| Confirmação do e-mail do perfil (validade e uso único) | Não fiscal | Validade 24 h, uso único, só na sessão do titular | C-027, C-322 |
+| Consulta pública do Porto Maravilha | Não fiscal | Prova de trabalho no lugar do captcha, limite de uso | ADR `2026-11-26-cadastro-consulta-porto-maravilha` |
+| Lote do fiscal em denúncias e comentário sem a rotina 10115 | Não fiscal | Lote só da inscrição da linha; 10115 exigida no comentário | C-NOTA-512-1, C-NOTA-512-2 |
+| Não portado: retenção de fornecedores e guia de fornecedor | Intenção | Fora da v2 até hoje | RET-R31 a R34 |
+
+### fiscalizacao
+
+| O que | Tipo | Como a v2 trata | Fonte |
+|---|---|---|---|
+| Ficha encerrada continua alterável pelo fiscal com Avançado 2, contra o FSD | Fiscal | Padrão do legado; opção `fiscalizacao.encerrada_imutavel` desligada, aguardando aprovação | C-132; FIS-R14 |
+| Inclusão por numeração de DSPREST recebida não exige retenção | Fiscal | Padrão do legado; opção `fiscalizacao.inclusao_recebida_exige_retencao` desligada, aguardando aprovação | C-121; FIS-R17 |
+| Outras correções fiscais da especificação | Fiscal | Padrão do legado com opção desligada: C-130, C-131, C-133 (conteúdo não lido; não verificado) | FIS §12 |
+| Configuração das ocorrências da certidão sem checar permissão nem auditar | Não fiscal (segurança) | Corrigido: permissão no servidor e auditoria | C-122; FIS-R72 |
+| Inclusão e exclusão de documentos e tipos de ocorrência sem auditoria pesquisável | Não fiscal (segurança) | Corrigido: auditado com a consulta e a quantidade | C-127; FIS-R20, R96 |
+| Ficha de campo inválida aborta a atualização de todas | Não fiscal | Corrigido: erro registrado, as demais seguem | C-134; FIS-R03 |
+| Manutenção de tipos de ocorrência sem checagem do supervisor no servidor | Não fiscal | Corrigido | C-264 |
+| Comparação interrompida pelo intermediário; comparação de nota inexistente audita; desautorização em duas transações | Não fiscal | Corrigidos | C-NOTA-510-1, 510-2, 510-3 |
+| Chave de sessão na URL dos autos | Não fiscal | Corrigido | C-025 |
+| Numeração das tarefas deslocada entre a aplicação e `TAREFAS_TIPO` | Não fiscal | Mapeada na especificação (4, 8, 28, 30) | C-060 |
+
+### confissao-constituicao
+
+| O que | Tipo | Como a v2 trata | Fonte |
+|---|---|---|---|
+| Geração cancela guias dos contribuintes removidos | Fiscal | Padrão do legado; `confissao.cancelar_guias_so_incluidos` desligada, aguardando aprovação | C-140; CONF-R35 |
+| Atualização diária numa só transação (uma constituição inválida impede todas as baixas) | Fiscal | Padrão do legado; `confissao.atualizacao_isolada` desligada, aguardando aprovação | C-142; CONF-R44 |
+| Quitação falha inteira quando a guia de origem da Sociedade de Profissionais já foi quitada | Fiscal | Padrão do legado; `confissao.quitacao_ignora_origem_quitada` desligada | C-157; CONF-R09 |
+| Processo de confissão cancelada não se confessa de novo | Fiscal | Padrão do legado; `confissao.reconfissao_processo_cancelado` desligada | C-159; CONF-R07 |
+| Duplo envio ao FISS protegido só em memória; numeração por `MAX + 1`; confirmação repetida do parcelamento dá erro; totais com canceladas; "Aguardando" que nunca encontra; cancelamento durante o cadastro; XSS no remover; notificação não auditada | Não fiscal | Corrigidos direto | C-143 a C-156, C-158 |
+| Contribuinte confessa débitos pela tela | Não fiscal (acréscimo) | Nova jornada sobre as regras do SOAP | ADR `2026-11-28-confissao-pelo-contribuinte` |
+| Geração, cancelamento e transmissão exigem a rotina 12002 | Não fiscal (segurança) | Corrigido | C-145 |
+
+### mensageria-notificacoes
+
+- C-250 (recursão infinita em `NFSE.Email.Enviar`), C-251 (alerta do certificado 3 meses depois do vencimento), C-252 (leitura de mensagem de outro contribuinte pela URL), C-317 (servidor sem 11302 abre e exclui qualquer mensagem), C-253 (e-mail síncrono e perdido na falha), C-254, C-255, C-256 (SQL guardado executado como comando), C-257, C-258, C-259, C-306, C-307: todas não fiscais, corrigidas direto (spec 3.14; tipo conferido nos arquivos C-250 a C-258).
+- Nenhuma correção fiscal nem opção desligada neste domínio.
+- Decisão de desenho: e-mail vira linha em caixa de saída com idempotência (MSG-R68); modo `desligado` é o padrão (MSG-R69).
+- Parcial hoje: tarefa 23 (tipos sem seleção), modelos de e-mail sem teste de ouro (MSG-T54, T59, T60).
+
+### desif
+
+- Fiscais, atrás de opção desligada (legado por padrão, correção ligável): C-160 (`desif.limite_compensacao_montante_truncado`), C-161 (`desif.em069_por_unificador`), C-162 (`desif.ec024_todas_as_linhas`), C-173 (`desif.em105_montante_com_zeros`), C-NOTA-543-2 (`desif.em005_incentivo_do_subtitulo_zero`), C-NOTA-553-2 (`desif.ed069_cnpj_alfanumerico`).
+- Não fiscais, corrigidos direto: C-163, C-164, C-165, C-166, C-167, C-168, C-169, C-170, C-171, C-172, C-301, C-NOTA-543-1, C-NOTA-553-1, C-NOTA-1029 (falha do armazenamento volta à fila em vez de rejeitar o lote).
+- Processamento síncrono de horas vira assíncrono pela fila (DES-R90; ADR-099 do legado citado na spec seção 2).
+- Mensagens com grafia errada que o usuário conhece ficam como estão até decisão de produto (spec 3.10, final).
+
+### simples-nacional
+
+- Fiscais atrás de opção desligada: C-266 (`simples.apuracao_reverifica_acumulado`), C-267 (`simples.apuracao_zera_iss_darm`); estado "aguardando aprovação" nos arquivos.
+- Não fiscais corrigidos direto: C-268, C-269, C-270, C-271 (segurança), C-272, C-NOTA-573, C-NOTA-589, C-NOTA-590, C-NOTA-591-1, C-NOTA-591-2, C-NOTA-591-3.
+- Tarefa 25 não roda (decisão de paridade com o legado, última execução em 2015); aplicativo não cria guia DAS (SN-R47).
+- Em produção os períodos são réplica de visões da Receita via DB link, não cadastro (SN-R05); a v2 os carrega por tarefa de replicação (inferido do ADR).
+
+### incentivo-sorteio-eventos
+
+- Fiscais, atrás de opção desligada (arquivos em "aguardando aprovação"): C-280 (`incentivo.utilizado_sem_em_processamento`), C-283 (`incentivo.extrato_sem_premiado_cancelado`), C-284 (`incentivo.cupom_cancelado_com_nota`), C-305 (`incentivo.valor_pago_so_guia_ativa`).
+- Não fiscais corrigidos direto: C-274, C-275, C-276, C-277, C-278, C-279, C-281, C-282, C-015, C-018, C-315 (spec seção 12).
+- Captcha do legado trocado por limite de taxa por origem nas rotas públicas (NOTA-388; não fiscal).
+- Parcial: cadastro do sorteio sem rota/tela; `IncentivoCultural.asmx` só com uma operação conferida.
+
+### remas
+
+- Fiscais, atrás de opção desligada: C-180 (`remas.estorno_saida_pela_origem`), C-181 (`remas.excluir_remessa_na_tela`), C-182 (`remas.saldo_periodo_acumulado`), C-183 (`remas.competencia_validacao_igual_vinculo`).
+- Não fiscais corrigidos direto: C-184, C-185 (auditoria pesquisável), C-186, C-262, C-263, C-316; C-018 aplicável.
+- Nenhuma correção fiscal ligada por padrão.
+
+### relatorios-livro-fiscal
+
+- Fiscal, atrás de opção desligada: C-NOTA-586 (`relatorios.livro_debitos_complementar`, resumo de débitos mostra a guia paga a menor pelo valor inteiro no legado).
+- Não fiscais corrigidos direto: C-187, C-188, C-189, C-190, C-191, C-192, C-193, C-195, C-196, C-261, C-315, C-319, C-329, C-NOTA-455, C-NOTA-547-1 a 5, C-NOTA-681-1 e 2, C-NOTA-693, C-NOTA-733, C-NOTA-813, C-NOTA-882, C-NOTA-885, C-NOTA-1178.
+- Opções de leitura (não fiscais): C-NOTA-1357 e C-NOTA-1387 (`origemDebito=true`) só para "Detalhar Origem" e para listas por papel.
+- Desenho: resumo `MVT_*` vira tabela mantida pelo worker; relatórios usam fonte "viva" ou "resumo" com o carimbo `atualizadoEm` (spec 7).
