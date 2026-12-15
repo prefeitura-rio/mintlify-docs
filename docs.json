@@ -115,6 +115,45 @@
         ]
       },
       {
+        "tab": "Esteira IPLAN",
+        "groups": [
+          {
+            "group": "Visão geral",
+            "pages": [
+              "esteira-iplan/overview",
+              "esteira-iplan/visao-geral",
+              "esteira-iplan/caminho-de-uma-issue"
+            ]
+          },
+          {
+            "group": "Funcionamento",
+            "pages": [
+              "esteira-iplan/fila-e-delegacao",
+              "esteira-iplan/merge-trem-deploy-validacao",
+              "esteira-iplan/vigias-saude-incidentes",
+              "esteira-iplan/contrato-its-a-plan",
+              "esteira-iplan/execucao-do-agente",
+              "esteira-iplan/bot-do-discord"
+            ]
+          },
+          {
+            "group": "Agentes",
+            "pages": [
+              "esteira-iplan/protocolo-dos-agentes",
+              "esteira-iplan/agentes"
+            ]
+          },
+          {
+            "group": "Produtos e QA",
+            "pages": [
+              "esteira-iplan/produtos-raias-release",
+              "esteira-iplan/qa-na-esteira",
+              "esteira-iplan/glossario-e-limites"
+            ]
+          }
+        ]
+      },
+      {
         "tab": "API Reference",
         "groups": [
           {

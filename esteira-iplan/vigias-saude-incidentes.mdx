@@ -1,0 +1,672 @@
+---
+title: "Vigias, saúde e incidentes"
+description: "O que a esteira observa sozinha e como se auto-corrige."
+noindex: true
+---
+
+Esta parte descreve o que a esteira vigia sozinha, quando ela avisa uma pessoa e o que ela resolve sem ninguém. As regras estão no código do Maestro (`maestro/*.py`), do bot (`bot/esteira_bot`), do contrato (`docs/contrato.md`, §5.5 e §11) e do protocolo da sentinela. Os números são os padrões do código; cada um tem uma variável `MAESTRO_*` que pode mudar o valor no cluster.
+
+## Como tudo se encaixa
+
+O Maestro roda um **tick** a cada 20 s (`interval_s`). Dentro do tick, as etapas rodam nesta ordem, cada uma isolada das outras: `config`, `reemissao`, `board`, `execucoes`, `fora-da-raia`, `fila`, `qa-sob-demanda`, `clones`, uma `esteira:<raia>` por raia, `itsaplan-versao`, `vigias`, `continuacao`, `jira`, `resumos` (os resumos das 09h e 21h) e `controles`. Os vigias vêm depois das esteiras de propósito: quando eles olham, o que a esteira acabou de gravar já está no banco.
+
+Uma etapa que dá erro não derruba as outras. Se a mesma etapa falhar em 3 ticks seguidos, abre o item **"Maestro: erro repetido na etapa X"** no `precisa-de-voce`; quando a etapa volta a funcionar, o item se resolve ("A etapa voltou a funcionar.").
+
+Há três jeitos de o problema chegar até a QA:
+
+| Jeito | Onde aparece | Quando é usado |
+|---|---|---|
+| Item da caixa | `precisa-de-voce` (e no post da issue em `esteira`, quando é de uma issue) | Algo que **uma pessoa decide** ou confere. O item se resolve sozinho quando a condição some. |
+| Incidente | `incidentes` (uma mensagem por causa, editada até resolver) | Algo que **trava uma raia ou a infraestrutura** há horas. Menciona o cargo `esteira-plantao` ao abrir. |
+| Aviso quieto | `resumo` ou `agentes` | Informação sem ação: merge só de documentação, atualização concluída, execução de agente que falhou. |
+
+Sobre os botões: **Ciente** resolve o item e o mantém fechado enquanto a mesma condição durar, **no máximo 24 h** (`ACK_HOLD_S`). Quando a condição some, a próxima ocorrência abre de novo.
+
+> QA vê: o mesmo problema pode aparecer em dois lugares com papéis diferentes. A mensagem no `incidentes` diz "está travado há horas". O item no `precisa-de-voce` diz "decida isto". Por isso o texto do incidente de saúde sempre diz o que a segura e quem resolve.
+
+*Fonte: maestro/tick.py:25-80, 90-140; maestro/caixa.py:1-35; maestro/events.py:16; docs/contrato.md §5.3 e §7*
+
+---
+
+## Saúde das raias (`saude.py`)
+
+### Para que serve
+
+Os itens da caixa dizem o que uma pessoa decide, mas nenhum dizia que **uma raia inteira estava travada havia horas**. Em 30/11/2026 a `sisgen-v2` ficou 3 h com o deploy de staging quebrado. Na `nota-carioca-v2` nenhum dos 18 executores trabalhava, porque o backlog esperava três PRs de workflow parados para uma pessoa havia até 37 h. Em ambos os casos, uma pessoa só percebeu olhando o `/status`.
+
+### Quando roda
+
+A cada tick (20 s), por raia ativa, como o último dos vigias. Cada raia é verificada à parte: o erro numa raia não segura as outras. `MAESTRO_SAUDE=0` desliga o vigia inteiro.
+
+### O que verifica
+
+Oito condições. Cada uma só vira incidente depois de durar mais que o limite dela:
+
+| Condição | Dispara quando | Limite (padrão) | Variável |
+|---|---|---|---|
+| `deploy-quebrado` | o modo de deploy quebrado da raia está ativo | 30 min | `MAESTRO_SAUDE_DEPLOY_QUEBRADO_S` |
+| `main-quebrada` | main quebrada **confirmada** | 30 min | `MAESTRO_SAUDE_DEPLOY_QUEBRADO_S` (a mesma) |
+| `sem-merge` | a raia espera algo e não houve merge dela nesse tempo | 2 h | `MAESTRO_SAUDE_SEM_MERGE_S` |
+| `trens-vermelhos` | 3 trens vermelhos seguidos, sem trem mergeado entre eles, nas últimas 6 h | fixo no código | (nenhuma) |
+| `segurada` | entrega segurada esperando uma pessoa | 2 h | `MAESTRO_SAUDE_SEGURADA_S` |
+| `backlog-preso` | nenhum executor na raia, nenhuma issue elegível e 3 ou mais esperando bloqueadoras | 30 min | `MAESTRO_SAUDE_BACKLOG_PRESO_S` |
+| `cluster` | item esperando o cluster convergir (fora da vaga da raia) | 1 h | `MAESTRO_SAUDE_CLUSTER_S` |
+| `parada` | raia parada pelo disjuntor do próprio Maestro | 30 min | `MAESTRO_SAUDE_PARADA_S` |
+
+### O que faz quando dispara
+
+O id do incidente é `saude:<raia>:<condição>`. Três eventos, e só eles:
+
+- `incident.open`, severidade `action`, menciona o plantão.
+- `incident.update`, severidade `info`, quando o título ou o texto mudam. Os textos só levam horários absolutos (`dd/mm HH:MM`, no fuso `LOCAL_TZ`) para o incidente não ser editado a cada minuto.
+- `incident.resolved`, severidade `info`, com o corpo "A condição sumiu.".
+
+O histórico ganha `saude_alerta` (ao abrir) e `saude_resolvido` (com `dur_s`, a duração). O `/status` lista as condições abertas de cada raia no campo `saude`. No Discord, a mensagem do incidente tem o título `[<nome da raia>] ...`, a linha "desde &lt;hora>" e o texto; ao resolver vira `... resolvido após N min`.
+
+### Como se resolve sozinho / quando chama pessoa
+
+O vigia **só avisa**. Onde a esteira resolve sozinha (conserto do deploy quebrado, integrador do conflito, QA sob demanda, merge do PR de workflow), quem age é o mecanismo daquele caso. O incidente abre quando sobra o que só uma pessoa resolve, e o texto diz o quê. Quando a condição some, o Maestro resolve o incidente no tick seguinte, sem pessoa.
+
+> Atenção: um incidente `saude:...` **nunca** é resolvido pelo watchdog do bot (que resolve só os incidentes dele depois de 2 rodadas limpas). Ele vem do Maestro por evento e só sai por um `incident.resolved` do próprio Maestro.
+
+> QA vê: no `incidentes`, uma mensagem por condição por raia. Se a mesma condição continuar aberta, a mensagem é editada, não repetida.
+
+*Fonte: maestro/saude.py:1-60, 292-338; maestro/config.py:423-428, 501-504; docs/contrato.md §5.5*
+
+### Saúde: `deploy-quebrado`
+
+**Para que serve.** Avisa que o deploy GitOps de uma raia com trem (hoje `nota-carioca-v2` e `sisgen-v2`) está quebrado há mais de 30 min.
+
+**O que verifica.** O modo "deploy quebrado" (`quebra_estado`) existe e já passou de 30 min desde que começou. Esse modo vale só em raia GitOps **com trem**: ali, um deploy cobre vários merges, e reverter todos devolveria entregas boas.
+
+**O que o incidente diz.** Título: `[<raia>] deploy de staging quebrado desde dd/mm HH:MM`. Corpo: a revisão (7 primeiros caracteres) e o motivo (até 300 caracteres); os suspeitos (até 5 KEYs, "e mais N") esperando em deploy; a issue de conserto, com a tentativa, a coluna e quem a tem, ou "A issue de conserto ainda não foi aberta."; e o prazo.
+
+**Como se resolve.** A issue de conserto nasce depois de 5 min de quebra (`MAESTRO_DEPLOY_QUEBRADO_ESPERA_S`), `urgent`, na `Todo`, e vai direto a um integrador livre (ou a um executor livre, sem o teto de executores). São até 2 consertos por quebra. Sem o deploy de volta em 4 h (`MAESTRO_DEPLOY_QUEBRADO_MAX_S`), a raia **para** e uma pessoa decide por **Retomar** ou **Liberar** no `precisa-de-voce`. O texto muda de "Sem o deploy de volta até &lt;hora>, a raia para." para "A raia está parada pelo prazo: uma pessoa decide (Retomar ou Liberar, no `precisa-de-voce`)."
+
+> Exemplo: `[SISGEN v2] deploy de staging quebrado desde 30/11 05:30`, com "Revisão a1b2c3d: Job migrate falhou", "Suspeitos esperando em deploy: SISG-210, SISG-215", "Conserto: SISG-227 (tentativa 1), em In Progress com esteira-executor-4" e "Sem o deploy de volta até 30/11 09:35, a raia para.".
+
+> QA vê: incidente no `incidentes` e, se o prazo estourar, item da raia no `precisa-de-voce` com Retomar e Liberar.
+
+*Fonte: maestro/saude.py:112-126; maestro/quebra.py:1-60; maestro/quebra_estado.py:1-70; maestro/config.py:414-415*
+
+### Saúde: `main-quebrada`
+
+**Para que serve.** Avisa que a branch da raia (a "main") está com CI vermelho confirmado e a esteira só aceita o conserto.
+
+**O que verifica.** Há quebra **confirmada** (a suspeita sozinha não conta) e já se passaram mais de 30 min desde o início da quebra (`state.desde`, que é o início da suspeita, não o da confirmação). A confirmação é explicada na seção "Main quebrada, deploy quebrado e vigia", mais abaixo.
+
+**O que o incidente diz.** Título: `[<raia>] <branch> quebrada desde dd/mm HH:MM`. Corpo: o commit e os checks vermelhos ("a reexecução não resolveu"); as entregas seguradas por main quebrada; o conserto, com tentativa, coluna e dono; e "Sem a branch verde até &lt;hora>, a quebra vai para uma pessoa." (prazo de 4 h, `MAESTRO_MAIN_QUEBRADA_MAX_S`) ou, depois dele, "O prazo estourou: uma pessoa conserta a branch (ou o CI), no .".
+
+> Atenção: o contrato diz "modo de main quebrada confirmado há mais de 30 min" e o código conta os 30 min a partir do início da suspeita. Na prática o incidente pode abrir logo depois da confirmação, se a suspeita já durava mais que 30 min.
+
+*Fonte: maestro/saude.py:129-142; maestro/main_quebrada_estado.py:1-60; maestro/config.py:418-419*
+
+### Saúde: `sem-merge`
+
+**Para que serve.** Pega a raia que tem entrega esperando e não mergeia nada.
+
+**O que verifica.** Existe uma **espera aberta** da raia (`esteira_wait:<raia>`, com causa) e passaram mais de 2 h desde o mais tardio entre o início da espera (ou a primeira vez que o vigia a viu) e o último merge da raia. Merge recente zera a conta.
+
+As causas de espera que a esteira registra são: `vaga` (outro item ocupa a raia), `ci` (checks do head ainda não concluíram), `pausa`, `drenagem`, `deploy_em_andamento`, `adocao`, `vez` (outro PR tem a vez do update-branch) e `dominio` (limite de issues em andamento por domínio).
+
+**O que o incidente diz.** Título `[<raia>] sem merge desde dd/mm HH:MM, com entrega esperando`. Corpo: desde quando a raia espera, o motivo e a causa entre crases; o último merge ("Nenhum merge da raia nesse período." quando não houve); e quem está na vaga, com a fase e desde quando.
+
+> Exemplo: "A raia espera desde 09/12 14:10: aguardando CI de NOTA-512 (causa `ci`). Último merge: 09/12 13:40. Na vaga: NOTA-512 (trem desde 09/12 14:10)."
+
+*Fonte: maestro/saude.py:154-170; maestro/esperas.py:1-70*
+
+### Saúde: `trens-vermelhos`
+
+**Para que serve.** Pega o trem de merge (grupo de PRs testados juntos) que reprova sem parar.
+
+**O que verifica.** Só em raia com trem. Conta os eventos `trem_vermelho` desde o último `trem_mergeado` (e nunca mais de 6 h atrás). A partir de 3 abre.
+
+**O que o incidente diz.** `[<raia>] N trens vermelhos seguidos`, com os motivos dos 3 mais recentes (220 caracteres cada). Se há entregas seguradas por main quebrada, acrescenta que a branch também falha nos mesmos checks.
+
+*Fonte: maestro/saude.py:46-47, 173-186*
+
+### Saúde: `segurada`
+
+**Para que serve.** Avisa que uma entrega está esperando uma pessoa há mais de 2 h.
+
+**O que verifica.** Entregas seguradas por um destes motivos: `held_workflow` ("o PR muda workflow"), `held_rule` ("a regra da branch pede uma pessoa") ou `held_main` ("a main está quebrada"). A contagem das 2 h parte do início da retenção. A entrega da regra da branch volta à preparação a cada 30 min (`MAESTRO_REGRA_RETRY_S`), e essa nova tentativa **não** zera a conta.
+
+**O que o incidente diz.** Título `[<raia>] N entrega(s) esperando uma pessoa`. Lista até 5, ordenadas pela quantidade de issues que esperam por elas (maior primeiro): `- KEY (PR #n): motivo, desde dd/mm HH:MM; K issue(s) esperam por ela; <link do PR>`. Depois, uma dica por motivo que aparecer: administrador do repositório põe o App `esteira-iplan` como bypass da revisão obrigatória; uma pessoa confere a mudança de workflow e mergeia o PR (a esteira adota a entrega depois); o conserto da main solta as entregas.
+
+> QA vê: no `incidentes`, `[NOTA Carioca v2] 3 entrega(s) esperando uma pessoa`, com a primeira linha dizendo, por exemplo, "NOTA-273 (PR #301): o PR muda workflow, desde 08/12 10:00; 4 issue(s) esperam por ela".
+
+*Fonte: maestro/saude.py:50, 198-229; maestro/config.py:388*
+
+### Saúde: `backlog-preso`
+
+**Para que serve.** Pega a raia em que ninguém trabalha porque o que sobra espera bloqueadoras.
+
+**O que verifica.** Ao mesmo tempo: 0 executores trabalhando na raia, 0 issues elegíveis na fila e ao menos 3 (`STUCK_MIN`) esperando bloqueadora aberta, por mais de 30 min. "Elegível" tem a regra da fila: no Backlog ou na Todo, sem delegate, sem as labels `Bloqueio`, `Parado`, `Gate`, `Adiar`, sem bloqueadora aberta e, com limite por domínio (`dominioMax`), só as que cabem.
+
+**O que o incidente diz.** "Nenhum executor trabalha na raia desde &lt;hora>: nenhuma issue elegível e N esperando bloqueadoras (KEYs). As que mais seguram:", e até 5 linhas `- KEY segura N: <onde está>`. O "onde está" diz a coluna e o que a segura: "segurada: o PR muda workflow", "com Gate: uma pessoa decide", "bloqueada por X", "na esteira (fase)" ou "sem delegate".
+
+> Exemplo: 28/11, nota-carioca-v2, 08:13: 1 issue em In Progress, nenhuma na Todo, e das 17 do Backlog nenhuma podia começar (14 com bloqueadora, 1 com Gate, 2 de outra iniciativa). Era exatamente este caso.
+
+*Fonte: maestro/saude.py:48, 189-265; maestro/qa_sob_demanda.py:1-30*
+
+### Saúde: `cluster`
+
+**Para que serve.** Avisa que uma entrega já mergeada espera o cluster convergir há mais de 1 h.
+
+**O que verifica.** Itens na fase `aguardando_cluster` há mais de 1 h. (A fase nasce quando o deploy não converge em 3 h; veja "Relato de deploy que não converge".)
+
+**O que o incidente diz.** `[<raia>] N item(ns) esperando o cluster convergir`, com `- KEY (merge <sha7>) desde <hora>; relato OPS-N`.
+
+*Fonte: maestro/saude.py:268-274; maestro/convergencia.py:1-12*
+
+### Saúde: `parada`
+
+**Para que serve.** Lembra que a raia está parada pelo disjuntor da esteira.
+
+**O que verifica.** A pausa da raia foi posta **pelo Maestro** (`by = maestro`) e dura mais de 30 min. A pausa feita por uma pessoa (`/pausar`) não conta, porque é decisão dela.
+
+**O que o incidente diz.** `[<raia>] raia parada pelo disjuntor`: desde quando e o motivo (400 caracteres), o item parado ("Sem item parado na raia." quando não há) e "Uma pessoa decide pelo item da raia no Precisa de você (Retomar ou Liberar).".
+
+*Fonte: maestro/saude.py:277-285*
+
+---
+
+## Main quebrada, deploy quebrado e vigia: qual a diferença
+
+São três camadas diferentes, e a confusão mais comum é achar que o incidente de saúde é quem conserta.
+
+| | Modo (esteira) | Vigia de saúde |
+|---|---|---|
+| O que é | Estado da raia que **muda o fluxo** (só o conserto entra) | Aviso no `incidentes` |
+| Age? | Sim: reexecuta CI, abre a issue de conserto, fura a fila, segura entregas | Não, só informa |
+| Vale onde | Raia com trem. Main quebrada exige CI obrigatório e não vale na raia Terraform; deploy quebrado exige raia GitOps | Qualquer raia ativa |
+| Quando aparece para pessoa | No prazo de 4 h (`main_broken_max_s` / `deploy_broken_max_s`), com item no `precisa-de-voce` | Depois de 30 min de quebra (confirmada, no caso da main) |
+
+### Main quebrada (a branch com CI vermelho)
+
+1. **Suspeita.** O commit mais novo da branch com checks concluídos (entre os 8 mais recentes) tem check vermelho (fora os de `ci.ignorar`). O Maestro reexecuta **uma vez** os jobs que falharam. O fluxo da raia não muda.
+2. **Confirmação.** A quebra é confirmada quando: a reexecução volta vermelha repetindo um teste que já falhou, ou sem dizer qual teste falhou (rede, build); um commit mais novo também falha; ou a reexecução não conclui em 75 min (`MAESTRO_MAIN_QUEBRADA_CONFIRMA_S`). A reexecução verde encerra a suspeita sem issue. Se cada tentativa cai num teste diferente, é falha intermitente: os jobs são reexecutados de novo, até 2 vezes por commit. Na confirmação sai o aviso `[<raia>] <branch> vermelha em <checks> desde <sha7> (<motivo>). Só o conserto entra na raia ...` no `resumo`.
+3. **Conserto.** Issue na raia, `urgent`, na `Todo`, `Domínio` `transversal`, cuja descrição começa por `**Main quebrada:** <raia> <sha>`, com os checks, onde ver cada um, o fim dos logs (sem dados pessoais) e os commits desde o último verde. Vai a um integrador livre, ou a um executor livre. Até 2 consertos por quebra.
+4. **Fura-fila.** Só o conserto entra na raia, sozinho num trem. O trem em CI é abortado e as entregas que falham nos mesmos checks ficam seguradas (motivo `held_main`), sem voltar ao executor.
+5. **Fim.** Branch verde num commit que contém o vermelho: o modo acaba, as seguradas ganham update-branch e voltam a ser conferidas, e o conserto que ninguém começou é cancelado.
+6. **Prazo.** Sem a branch verde em 4 h, ou com as 2 tentativas gastas, a quebra vai para uma pessoa (item `main-quebrada-prazo:<raia>` no `precisa-de-voce` e aviso). A raia não para, mas já não mergeia nada além do conserto.
+
+> Exemplo: 30/11/2026, a cota de artefatos do GitHub Actions esgotou e a main da `sisgen-v2` ficou vermelha das 18:00 às 22:23 UTC, com 21 entregas seguradas. O SISG-279 existia desde 18:05, mas o PR dele foi segurado pela própria regra, porque ainda falhava nos mesmos checks. Hoje o PR do conserto **não** é segurado por main quebrada.
+
+### Deploy quebrado (o cluster recusou o deploy)
+
+Na raia GitOps com trem, a falha do deploy **não reverte ninguém**. Os itens da revisão quebrada (suspeitos) seguem em `deploy`, nada mais entra, e a issue de conserto abre depois de 5 min, com a primeira linha `**Deploy quebrado:** <raia> <revisão>`. O PR do conserto que desfaz um suspeito diz isso numa linha `Reverte: <KEY>`; mergeado, a issue de cada um volta ao executor como reprovada. Fim: os alvos ficam saudáveis numa revisão que contém a quebrada. Prazo: 4 h, depois a raia **para**. Quem retoma ganha mais uma tentativa e o prazo recomeça.
+
+Nas raias GitOps **sem** trem, o comportamento antigo vale: a falha do deploy reverte o merge.
+
+> Atenção: a sentinela, ao ver o mesmo problema, **não** abre outra correção quando já existe a issue aberta com `**Main quebrada:**` ou `**Deploy quebrado:**` na primeira linha. Ela comenta o diagnóstico na issue existente.
+
+*Fonte: maestro/main_quebrada.py:1-35, 140-230; maestro/quebra.py:1-60; agents/sentinela.md §2 passo 6; docs/contrato.md §5.4*
+
+---
+
+## Testes intermitentes (`intermitentes.py`)
+
+### Para que serve
+
+Teste instável derruba o CI de um PR, de um trem ou da branch, e custa uma reexecução de 10 a 15 min. Antes, ninguém abria issue sozinho: na `sisgen-v2`, em 01 e 02/12/2026, três testes caíam e passavam, e só um virou issue, aberta à mão (SISG-497). Nos 100 runs das 12:37 às 18:46 de 02/12, 12 ficaram verdes só na reexecução, e o LOG-R28 (`CargaDoLote.test.tsx`) caiu em 4 commits diferentes.
+
+### Quando roda
+
+A cada 15 min (`INTERVALO_S`), por raia **com trem**, dentro da etapa de vigias.
+
+### O que verifica
+
+- Pega os **50 runs concluídos mais novos** do repositório da raia.
+- Só vale o run com mais de uma tentativa (`run_attempt` 2 ou mais), cuja conclusão é `success` e que tem menos de 48 h. O run verde na reexecução é a prova: mesmo commit, mesmo código, outro resultado.
+- Lê o log dos jobs vermelhos das tentativas anteriores, no máximo **12 logs por passo**. O que sobrar fica para o passo seguinte.
+- Extrai os nomes dos testes com o mesmo leitor da main quebrada: `--- FAIL` do go test, `FAIL arquivo > ... > teste` do Vitest, `[projeto] › arquivo › título` do Playwright, `FAILED arquivo::teste` do pytest.
+- Guarda até 12 linhas de falha por ocorrência, com dados pessoais e segredos mascarados.
+- Se o mesmo teste falhou em **2 ou mais commits diferentes** nas últimas 48 h, abre a issue.
+
+### O que faz quando dispara
+
+Cria uma **issue de estabilização** na raia:
+
+| Campo | Valor |
+|---|---|
+| Título | `teste intermitente: <arquivo ou pacote> > <caso>` (até 150 caracteres) |
+| Coluna | `Todo` |
+| Prioridade | `high` |
+| Iniciativa | a da raia |
+| Domínio | `transversal` (se o projeto tem essa opção) |
+| Descrição | o teste, a raia, quantos commits, a lista "onde falhou" (data, commit de 7 caracteres, link do job), as linhas de falha da mais recente |
+| Entrega | "um PR que deixe o teste estável no CI ... Não relaxe nem remova o teste." |
+| Critério de aceite | "o teste passa em pelo menos 30 repetições seguidas com a CPU carregada; o CI do PR verde" |
+
+O nome no título é encurtado por tipo: Vitest dá `arquivo > caso` (sem pastas); Playwright dá `[projeto] arquivo:linha:coluna › título`; pytest dá `arquivo::caso`; Go dá os dois últimos segmentos do pacote mais `.TestX/subteste`. Histórico: `teste_intermitente`.
+
+### Como se resolve sozinho / quando chama pessoa
+
+A issue entra na `Todo` e a fila a delega a um executor, sem pessoa. Uma issue aberta com o mesmo título não se repete (o título é a chave, e uma queda depois do POST não duplica). Quando a issue fecha, as falhas daquele teste recomeçam do zero. O estado fica no kv `intermitentes:<raia>`.
+
+> Exemplo: o teste `CargaDoLote.test.tsx > <caso>` cai no commit `aaa1111` (verde na 2ª tentativa) e, no dia seguinte, no `bbb2222`. No passo seguinte nasce a issue `teste intermitente: CargaDoLote.test.tsx > <caso>`, `high`, na `Todo`. Com um só commit, nada acontece.
+
+> Atenção: o contrato fala "Domínio transversal" como regra. No código, se o projeto não tem a opção `transversal` no campo `Domínio`, o campo é deixado em branco, sem erro.
+
+> QA vê: issue nova na iniciativa da raia (por exemplo `NOTA-xxx`) com título começando por `teste intermitente:` e linha de log da esteira. Não há item na caixa.
+
+*Fonte: maestro/intermitentes.py:1-171; docs/contrato.md §5.5*
+
+---
+
+## Vigias que viram item na caixa
+
+Todos rodam dentro da etapa `vigias`, cada um isolado; erro num não derruba os outros. Os de issue só concluem "a condição sumiu" com **todas as raias carregadas** (`all_lanes_loaded`), para não resolver item por engano quando um board falha.
+
+| Vigia | Condição e limite | Item (id) | Botões |
+|---|---|---|---|
+| Merge por fora | commit novo na branch da raia que não veio do Maestro | `merge-externo:<raia>:<sha7>` | Ciente |
+| Deploy da main preso | run de deploy da main parado | `stuck_inbox_id` da raia | (resolve sozinho) |
+| Fila parada | issue em Aguardando Homologação há mais de 2 h **e** a raia não anda | `fila-parada:<raia>` | nenhum |
+| Raia sem vazão | entrega esperando e nada entra há 6 h | `raia-sem-vazao:<raia>` | nenhum |
+| Raia parada (lembrete) | disjuntor da raia há 24 h | aviso `⏸` no `resumo`, a cada 24 h | nenhum |
+| Agente offline | executor/integrador offline com trabalho há mais de 10 min | `offline:<agente>` | nenhum |
+| Issue parada | In Progress de executor/integrador sem atualização há mais de 4 h | `stuck:<KEY>` | Reenfileirar, Ciente |
+| Órfã | delegada em Todo sem execução há mais de 10 min | `orfa:<KEY>` | Reenfileirar, Ciente |
+| Execução zumbi | execução pendente além de 9 h | `run-zumbi:<id>` | nenhum |
+| Validador sem veredito | item em validação cujo validador terminou sem veredito | `validador-falhou:<KEY>` | nenhum |
+| Issue sem raia (Todo) | na Todo, sem iniciativa de raia, há mais de 10 min | `sem-raia:<KEY>` | nenhum |
+| Issues sem raia paradas | fora da Todo, sem iniciativa, no mesmo lugar há mais de 24 h | `sem-raia-paradas` (um só) | Ciente |
+
+### Merge por fora na main
+
+**Para que serve.** Descobre commits na branch da raia que não foram feitos pelo Maestro (a esteira "esqueceria" que o deploy deles roda). O Maestro marca os próprios merges em `own_shas`.
+
+**O que faz.** Só documentação ou raia sem deploy: aviso `ℹ [<raia>] Merge na <branch> fora da esteira, sem nada a implantar: <sha7> <assunto>` no `resumo`. Código que implanta: item `[<raia>] Merge por fora na main: <sha7>`, com "Merge manual na main com a esteira pausada (emergência)" ou "Merge na main fora da esteira, com código que implanta" e o pedido de conferir o deploy. Ele se resolve sozinho quando o deploy da main termina limpo; se terminar com erro, o item é atualizado com `ATENÇÃO: o deploy da main desse merge terminou com <resultado>`. Na raia Terraform nunca vira item, só aviso quieto e só se toca um projeto da raia.
+
+*Fonte: maestro/watchers.py:30-140*
+
+### Fila parada e raia sem vazão
+
+**Fila parada** (`stale_queue_s` = 2 h): um item por raia, só quando há issue esperando em Aguardando Homologação há mais de 2 h **e** a esteira não anda (pausada, item corrente em `parada`, o item corrente na mesma fase há mais de 2 h, ou nada na esteira). Fila longa que anda não é item. O corpo diz o porquê (pausada, "em homologação: KEY (fase)" ou o motivo da espera) e quem espera.
+
+**Raia sem vazão** (`lane_stall_s` = 6 h): há entrega esperando e nada entra na raia há 6 h. Título `[<raia>] nada entra na raia há <idade>`. O corpo lista: quantas entregas esperam, quem está na vaga e há quanto tempo, o trem e o trem especulativo, a pausa da raia e o erro repetido da etapa. Termina com "Destrave pelo item da raia no Precisa de você (Retomar, Liberar) ou corrija a causa acima; este item se resolve quando uma entrega entrar.". Em 19/11/2026 três raias da Iplan estavam presas havia 27 h, 9 dias e 14 dias sem ninguém notar.
+
+> Atenção: este vigia (6 h) e o `sem-merge` da saúde (2 h) cobrem situações parecidas com limites diferentes. Uma raia presa pode gerar o item `fila-parada` (2 h), o incidente `sem-merge` (2 h) e o item `raia-sem-vazao` (6 h) ao mesmo tempo.
+
+*Fonte: maestro/watchers.py:150-199; maestro/vigia_raia.py:1-88; maestro/config.py:389, 406*
+
+### Issue parada, órfã e zumbi
+
+**Issue parada em In Progress.** Item `<KEY> parada em In Progress há mais de 4 h`, com o título da issue, o papel (Executor ou Integrador) e o agente. **Reenfileirar** devolve à fila; **Ciente** segura fechado até 24 h.
+
+**Órfã (delegada sem execução).** Item `<KEY> delegada sem execução`: "Delegada a &lt;agente> em Todo, mas nenhuma execução nasceu. Confira o dispatcher e o runner scope (team) do agente". Aos 10 min vira item. Depois de **20 min** (`MAESTRO_ORFA_REENFILEIRA_S`) o Maestro faz o **Reenfileirar sozinho**, **até 2 vezes por issue**; a contagem recomeça 24 h depois do último. Passadas as 2 vezes, só sobra o item. Em 04/12/2026 a SISG-900 ficou 19 h delegada ao `esteira-executor-20` sem execução, com o item sem resposta, e a `sisgen-v2` não subiu nada do Backlog (PRAIA-198).
+
+**Execução zumbi.** Execução pendente por mais de 9 h (o maior prazo de papel é 8 h do executor). O Maestro deixa de contá-la como ocupando agente ou issue. Item: `Execução de <agente> pendente há <idade> (<KEY>)`, pedindo para cancelar no It's a Plan ou conferir o dispatcher.
+
+**Agente offline.** "Online" é ter feito poll nos últimos 180 s. Item `<agente> offline com trabalho pendente` quando, offline por mais de 10 min, ele segura trabalho: "O dispatcher dele precisa voltar; enquanto isso a issue dele não anda.".
+
+**Validador sem veredito.** `<KEY>: <validador> terminou sem veredito`, com o motivo (400 caracteres) e a lembrança de que outro validador é acionado; com 2 ou mais tentativas sem veredito, conferir staging, contas de teste e o modelo do validador.
+
+**Sem raia.** Na Todo, 10 min: `Issue sem raia` com "Sem raia, a esteira a ignora: coloque a issue numa iniciativa de raia (&lt;raias do projeto>).". Fora da Todo, 24 h: **um item só**, `N issue(s) sem raia paradas há mais de 24 h`, até 15 linhas, as mais urgentes primeiro; avisa que o incidente da sentinela fica sem raia de propósito.
+
+> Exemplo: o item `NOTA-640 parada em In Progress há mais de 4 h` (Executor: `esteira-executor-7`) pede **Reenfileirar** ou **Ciente**.
+
+> QA vê: todos estes itens estão no `precisa-de-voce` e, quando têm KEY, no post da issue em `esteira`, com a tag `precisa de você`.
+
+*Fonte: maestro/vigias_globais.py:1-174; maestro/config.py:391-400; maestro/events.py:16*
+
+---
+
+## Incidentes da infraestrutura (sentinela, impressão, duplicatas)
+
+### A sentinela (`esteira-sentinela`)
+
+Agente que faz a ronda de saúde dos clusters GKE e dos serviços, **somente leitura**, com uma única exceção (a remediação mínima). Roda por agendamento `*/30 * * * *` (a cada 30 min) e também investiga **relatos de infraestrutura** (issues do `OPS` com label `Relato`).
+
+Verificações por cluster: pods com falha (fase fora de Running/Succeeded, `CrashLoopBackOff`, `ImagePullBackOff`, `Evicted`, reinícios altos nas últimas 2 h), `OOMKilled`, `Pending` há mais de 10 min, nós (`Ready`, pressão de memória, disco e PID), GitOps (Flux e Argo CD fora de `Ready`/`Healthy`), certificados (`Ready` ≠ `True` ou `notAfter` em menos de 14 dias; menos de 7 é crítico), logs de erro das últimas 2 h, Cloud SQL, jobs do BigQuery e discos.
+
+**Limites duros:** não instala ferramentas; só `get`, `describe`, `logs`, `top`, `events`, `auth can-i` e `rollout status` no `kubectl`; não lê Secrets; não cita dados pessoais ("[omitido]"); acesso negado numa verificação é lacuna, não falha da infra; só repete a lacuna se persistir por 3 rondas.
+
+**Resposta final da ronda** (lida por máquina, até 1800 caracteres): a primeira linha é exatamente `OK` (nada novo ou agravado) ou `ALERTA: <resumo>` (incidente novo ou agravado: workload fora do ar, nó indisponível, Flux/Argo travado, certificado a menos de 7 dias, pico de erros, OOM recorrente). **Com `ALERTA`, o bot publica no `incidentes` e menciona o plantão; sem ele, vai ao `agentes`, em silêncio.** As remediações da ronda sempre são listadas, mesmo com `OK`.
+
+*Fonte: agents/sentinela.md:1-110; agents/instrucoes/sentinela.md; config/itsaplan/agendamentos/sentinela.json*
+
+### Categorias de incidente (`config/incidentes.json`)
+
+A categoria vem de uma **lista fixa** e versionada. Nunca é texto livre. Escolhe-se a **primeira** da lista que descreve o achado; a última (`outro`) é a reserva, e o título diz qual é o sintoma.
+
+| Categoria | O que significa |
+|---|---|
+| `oomkilled` | contêiner encerrado por falta de memória (`OOMKilled`) |
+| `crashloop` | contêiner que não fica de pé: `CrashLoopBackOff`, `Error`, `CreateContainerConfigError` ou reinícios altos sem OOM |
+| `imagepull` | imagem que não baixa: `ImagePullBackOff`, `ErrImagePull` |
+| `pending` | pod `Pending` há mais de 10 min (`FailedScheduling`, falta de nó, PVC não ligado) |
+| `no-pressao` | nó com `MemoryPressure`, `DiskPressure` ou `PIDPressure`, e os pods `Evicted` por ela |
+| `no-notready` | nó com `Ready` diferente de `True` |
+| `gitops-sync` | Kustomization, HelmRelease, fonte do Flux ou Application do Argo CD fora de `Ready`/`Healthy`, ou `OutOfSync` persistente |
+| `gitops-auth` | GitOps que não lê a fonte por credencial (`ComparisonError` de autenticação, `authentication required`) |
+| `certificado` | `Certificate` sem `Ready` ou a menos de 14 dias de vencer |
+| `export-falha` | telemetria que não chega ao destino: OpenTelemetry Collector, SigNoz, Cloud Monitoring, Loki |
+| `erros-log` | pico ou padrão novo de erros nos logs de um workload que está de pé |
+| `permissao` | workload ou integração recusada por permissão: RBAC, IAM, Workload Identity, 401/403 de uma dependência |
+| `dados` | Cloud SQL, BigQuery, discos ou instâncias em estado ruim; job de dados que falha |
+| `outro` | reserva: nenhuma das anteriores descreve o sintoma |
+
+Os clusters têm nome canônico (`iplanrio-infra`, `infisical`, `rj-superapp-staging`, `rj-superapp`, `rj-identidade-carioca-staging`, `rj-identidade-carioca`), com apelidos que viram o canônico (`rj-iplanrio-dia/infisical` vira `infisical`).
+
+### Impressão digital (o dedupe)
+
+Todo incidente tem na descrição a linha `**Impressão:** <cluster>/<namespace>/<workload>/<categoria>`. É a **chave de dedupe**: mesmo workload e mesma categoria é o mesmo incidente, seja qual for o erro no log.
+
+- `<cluster>`: o nome canônico.
+- `<namespace>`: o do objeto (o Argo CD fica em `argocd`; objeto sem namespace, como um nó, usa `-`; recurso do GCP usa o serviço, como `cloudsql`).
+- `<workload>`: o dono estável (Deployment, StatefulSet, CronJob, Application, Certificate...), nunca o pod nem nome com hash. Num nó, o node pool.
+- `<categoria>`: da tabela acima.
+
+**Normalização** (feita igual no Maestro, `impressao.py`, e no comando da sentinela, `impressao.mjs`): minúsculas, sem acento, sem espaços nem pontuação nas pontas, sem espaços em volta das barras, espaços internos viram `-`, e o cluster vira o canônico. Os exemplos do próprio arquivo, conferidos na leitura (se um não bater, a leitura **falha fechada**):
+
+| Escrito | Chave |
+|---|---|
+| `rj-iplanrio-dia/infisical/monitoring/otel-collector/export-falha` | `infisical/monitoring/otel-collector/export-falha` |
+| `` `Infisical / Monitoring / otel-collector / Export-Falha`. `` | `infisical/monitoring/otel-collector/export-falha` |
+| `superapp-staging/argocd/app-busca-search/gitops-auth` | `rj-superapp-staging/argocd/app-busca-search/gitops-auth` |
+| `rj-superapp(prod)/istio-system/cerbos-authz/permissão` | `rj-superapp/istio-system/cerbos-authz/permissao` |
+| `iplanrio-infra/-/default-pool/no-pressão` | `iplanrio-infra/-/default-pool/no-pressao` |
+
+> Exemplo: até 26/11/2026 o `<sintoma>` era texto livre. O mesmo export do otel-collector do `infisical` para o SigNoz estava em 8 issues abertas no OPS (`export-signoz-no-children`, `export-signoz-falhando`, `otlpexporter-retry-failed`...). Com a categoria fixa, é sempre `infisical/monitoring/otel-collector/export-falha`.
+
+**O que é e o que não é incidente.** É incidente a issue do `OPS` com uma linha `Impressão:` válida (quatro partes). **Não é** incidente: a issue com label `Relato` (pedido de pessoa), a issue de correção (com a linha `Incidente: <KEY> (<impressão>)`, que cita o incidente) e a `Nova raia: <owner>/<repo>`. Por isso, quando um incidente volta, ele cita o anterior na linha `Anterior: OPS-X`, **nunca** numa linha `Incidente:` (senão deixaria de contar como incidente).
+
+### Como a sentinela deduplica (antes de criar)
+
+1. Roda `esteira-incidentes <cluster>/<namespace>/<workload>`, que lê o **board inteiro** do OPS numa chamada e imprime os incidentes abertos do workload (KEY, coluna, criação, categoria, impressão normalizada, título). Não se faz o dedupe com `list_issues` (só as 50 mais recentes, sem descrição, e o OPS tinha mais de 160 abertas) nem com `search_issues` (casa trecho de texto). Com issues abertas e nenhuma com descrição, o comando sai com erro 1 em vez de dizer "não há incidente".
+2. **Existe aberta** (mesmo workload e categoria; a mais antiga): comenta `**Ronda <data>**` só com o que mudou, **no máximo 1 comentário a cada 6 h** por incidente, salvo mudança de gravidade.
+3. **Existe e o sintoma sumiu em 2 rondas seguidas:** comenta `Resolvido: <como foi verificado>` e move para `Done`. Nunca reabre: se voltar, cria outra.
+4. **Não existe:** cria no OPS, coluna `Backlog`, **sem iniciativa e sem delegate**, título `[<cluster>/<namespace>] <workload>: <sintoma>`. Descrição com `Impressão`, `Anterior` (só se voltou), `Desde`, `Impacto`, `Evidência`, `Diagnóstico`, `Proposta de correção`.
+
+Prioridade: `urgent` = indisponibilidade ou risco de perda de dados em serviço de cidadão; `high` = degradação ou falha recorrente; `medium` = risco sem impacto atual; `low` = higiene.
+
+**O incidente nunca vai para uma raia.** A correção é uma **issue separada**, com a linha `Incidente: <KEY> (<impressão>)` e a iniciativa da raia dona do repositório (OPS para GitOps, DEV para código, `Infra (Terraform)` para Terraform). `urgent` ou `high` vai direto à `Todo`; `medium` e `low`, ao `Backlog`. O link entre o incidente e a correção é `relates`, **nunca** `duplicates`.
+
+*Fonte: agents/sentinela.md:20-96; config/incidentes.json; maestro/impressao.py:1-170*
+
+### Guarda de incidentes duplicados (`incidentes.py`)
+
+**Para que serve.** Rede de segurança do dedupe da sentinela. Em 26/11/2026 o OPS tinha 86 issues em `Blocked`, a maioria duplicata, cada uma delegada a um executor da raia Infra (Terraform), que a investigava e a bloqueava por dependência.
+
+**Quando roda.** A cada tick ela confere, mas só faz uma rodada completa a cada 15 min (`MAESTRO_INCIDENTES_DUPLICADOS_S`; 0 desliga). Não roda se o catálogo falta ou se o board do tick quebrou.
+
+**O que verifica.** Lê o board inteiro do OPS e acha, entre as issues abertas:
+- **(A)** a mesma impressão normalizada em mais de um incidente: o **mais antigo** fica, os outros são duplicatas dele (era o caso de OPS-302 e OPS-353, ambos `rj-superapp-staging/argocd/app-busca-search/comparisonerror-git-auth`, criados em 19 e 21/11);
+- **(B)** o link `duplicates` de uma issue para outra que não é relato: quem duplica é a duplicata (OPS-372 duplicava OPS-309 e as duas seguiam abertas). Num par em que cada uma duplica a outra, a mais antiga fica; a duplicata de uma duplicata aponta para a que fica no fim da cadeia.
+
+**O que faz quando dispara.** Cancela **sozinha** só se tudo isto valer: criada pela sentinela (lido do feed do It's a Plan, com cache de 24 h); sem label `Relato`; sem `PR`; sem `Pergunta` aberta nem `Resposta humana`; sem responsável que seja pessoa; não é item da esteira; sem execução de agente pendente nem delegate; e nunca cancelada pela guarda antes (se uma pessoa a reabriu, a decisão é dela). O cancelamento:
+
+1. comentário `Decisão — KEY` com "Cancelar a issue: Duplicada de OPS-X (mesma impressão: ...)" e "Por: Maestro (guarda de incidentes duplicados). Se não for duplicata, devolva a issue a uma coluna aberta: a guarda não a cancela de novo.";
+2. link `duplicates` para a que fica (de melhor esforço: se falhar, o cancelamento segue e o histórico registra `link: false`);
+3. coluna `canceled`, sem delegate, sem labels e campos do bloqueio;
+4. itens de bloqueio da caixa resolvidos e card encerrado;
+5. linha `incidente_duplicado` no histórico (o `/metrics` a conta).
+
+**Quando chama pessoa.** Se alguma condição impede, o par vira o item `incidente-duplicado:<KEY>`, **`<KEY> parece duplicata de <ALVO>`**, com "Por quê", "A guarda não cancela KEY sozinha: &lt;motivos>" e "Se for duplicata, cancele KEY (antes, leve a ALVO o que só ela tem); se não for, corrija a impressão ou tire o link duplicates.". O item se resolve quando o par deixa de valer. Se o autor da duplicata não pode ser lido no feed, a rodada deixa para a seguinte e os itens ficam como estão.
+
+> Exemplo: a sentinela cria o OPS-353 com a impressão `rj-superapp-staging/argocd/app-busca-search/gitops-auth`, e o OPS-302 já existia com a mesma. Em até 15 min o OPS-353 vira `canceled` com a decisão "Duplicada de OPS-302", sem ninguém. Se o OPS-353 tivesse responsável humano, apareceria o item `OPS-353 parece duplicata de OPS-302` no `precisa-de-voce`.
+
+> QA vê: comentário `Decisão — OPS-N` na issue cancelada e, nos casos limite, o item `incidente-duplicado:<KEY>` no `precisa-de-voce`.
+
+*Fonte: maestro/incidentes.py:1-60, 94-130, 176-200, 313-382; docs/contrato.md §5.5*
+
+### Fora da raia (`fora_da_raia.py`)
+
+**Para que serve.** Duas issues nunca devem ir a executor, mesmo numa iniciativa de raia: o incidente da sentinela e a issue de uma pessoa que um agente pôs numa raia. Em 11/11/2026 a sentinela pôs a `Infra (Terraform)` na OPS-222 e na OPS-224, de onde o responsável tinha tirado a iniciativa na véspera.
+
+**Quando roda.** A cada tick, antes da fila (etapa `fora-da-raia`; `MAESTRO_FORA_DA_RAIA=0` desliga), pela fotografia do tick, sem leitura extra do board.
+
+**O que faz.** Tira a iniciativa e, no incidente, devolve ao `Backlog` sem delegate. Só age quando **nada está em andamento** na issue (sem `Pergunta` aberta, `Resposta humana`, item da esteira, execução pendente ou delegate). Deixa o comentário `Fora da raia — KEY`, resolve os itens de bloqueio, encerra o card e grava `fora_da_raia` no histórico (`motivo`: `incidente` ou `responsavel`).
+
+**Se um agente repõe.** Se um **agente** põe a issue de volta, a guarda a tira de novo, com outro comentário. **Da 3ª reposição em diante** tira calada e abre o item `fora-da-raia-repoe:<KEY>` (`Um agente repõe KEY na raia <raia>`), que some 1 dia depois da última volta. Se uma **pessoa** a põe de volta, ela fica: a decisão é dela. Se a issue de uma pessoa tem `PR`, ou o agente trocou a iniciativa de outra, vira o item `fora-da-raia:<KEY>`, e a fila não a delega enquanto a pessoa decide.
+
+*Fonte: maestro/fora_da_raia.py:1-60, 330-413; docs/contrato.md §5.5*
+
+### Remediação mínima (sentinela)
+
+Única mutação permitida: **reiniciar** um workload (`rollout restart` de Deployment, StatefulSet ou DaemonSet) ou **apagar um pod** travado que um controlador recria. O cluster recusa qualquer outra mudança, bancos CNPG, pods sem dono e os namespaces de sistema, do Istio, do It's a Plan e da esteira.
+
+Só vale quando **tudo** isto é verdade:
+1. O restart cura o sintoma: pod em `Terminating` há mais de 10 min com o nó `Ready`, ou `Unknown`; probe falhando há mais de 10 min sem imagem nova; conexão presa a dependência que já voltou. **Não vale** para `ImagePullBackOff`, `CreateContainerConfigError`, OOM, erro de código/configuração, `Pending` por falta de recurso, nó com problema, banco, ou rollout em andamento.
+2. Nada mudou há pouco: sem rollout em curso e o ReplicaSet atual com mais de 30 min.
+3. No máximo 1 restart por workload a cada 6 h (a anotação `restartedAt` é o registro).
+4. Produção: só com 2 ou mais réplicas prontas, ou com o workload inteiro fora (0 prontas).
+
+Depois: espera `rollout status --timeout=600s`, registra no incidente `**Remediação — <data UTC>**` (antes, comando, depois) e abre a issue de correção da causa com prioridade `high` no mínimo. **Se não resolveu, não repete:** o incidente vira `urgent` e a ronda é `ALERTA`.
+
+> QA vê: comentário `**Remediação — 2026-12-09T14:02Z**` no incidente do OPS, e a linha da remediação no resumo da ronda, que aparece no `agentes` ou, com `ALERTA`, no `incidentes`.
+
+*Fonte: agents/sentinela.md:136-155*
+
+### Relato de infraestrutura
+
+Issue do `OPS`, iniciativa `QA contínuo`, label `Relato`, primeira linha `Raia: Operação e Infra (projeto OPS)`. A sentinela lê, investiga só em leitura, faz **uma** `Pergunta — KEY` se faltar dado que só quem relatou tem, publica `**Diagnóstico — KEY**` (até 15 linhas), abre ou atualiza o incidente ou a correção, e conclui com `**Conclusão — KEY**` (até 8 linhas), retira o delegate e move para `Done`. Exceção: se a correção pertence a um repositório **sem raia**, o relato fica aberto com `**Aguardando raia — KEY**` e a sentinela cria a `Nova raia: <owner>/<repo>`; o Maestro reativa o relato com uma menção quando a raia passar a existir.
+
+*Fonte: agents/sentinela.md:110-135*
+
+---
+
+## Relato de deploy que não converge (`convergencia.py`, `relato.py`, `diagnostico.py`)
+
+### Para que serve
+
+O Maestro nunca para esperando uma pessoa por causa do cluster. Se o deploy GitOps de um merge não convergir, o item sai da vaga da raia e a raia segue com as outras entregas.
+
+### O que verifica e faz
+
+- **Gatilho.** O merge não foi implantado em `ci_timeout_s` = 3 h (`MAESTRO_CI_TIMEOUT_S`).
+- **Item.** Vai para a fase `aguardando_cluster`, que **não** ocupa a main. Aviso no `resumo`: `⏳ KEY: deploy de <sha7> não convergiu em 180 min; relato OPS-N aberto para a sentinela; esteira <raia> segue livre`. A issue ganha um comentário "Aguardando o cluster fora da vaga da raia: relato OPS-N aberto para a sentinela".
+- **Relato.** Um por raia enquanto aberto. Título `Relato: deploy de <raia> não convergiu (<sha7>)`, label `Relato`, iniciativa `QA contínuo`, na `Todo`, delegado à sentinela. A primeira linha da descrição é `Raia: <nome da raia> (projeto OPS)`. Os merges seguintes da mesma raia viram **comentários** no mesmo relato (`**Deploy sem convergir — OPS-N**`), nunca outro relato.
+- **O que a descrição traz.** Issue, PR, merge, branch, perfil de deploy (flux ou argocd) e alvos; o motivo segundo o Maestro (até 500 caracteres); o que o cluster mostra agora: por Application do Argo CD (`sync.status`, `sync.revision`, `health.status`, `operationState.phase`, até 5 condições e até 10 recursos fora do esperado) ou por Kustomization do Flux (`Ready`, `lastAppliedRevision`, `lastAttemptedRevision`, `observedGeneration` de `generation`). Cada mensagem do cluster é cortada em 300 caracteres. A última linha diz para onde vai a correção (manifests da raia: Backlog do OPS na iniciativa da raia; definição da Application no Terraform: Backlog do OPS sem raia).
+- **Revert.** Revert que não converge limpo abre ou comenta o mesmo relato (`O deploy do revert do merge de KEY não convergiu limpo no cluster; a issue já voltou ao executor ...`) e libera a raia.
+- **Quando converge.** O Maestro comenta `**Convergência — OPS-N**` ("convergiu em &lt;sha7>; KEY seguiu para a validação") e, se não há outro item esperando o cluster, move o relato para `Done`. A sentinela pode concluí-lo antes.
+
+> Atenção: o protocolo da sentinela diz que esses relatos "são urgentes". O código que cria o relato não envia prioridade (`NewIssue.priority = None`: vale a padrão do projeto).
+
+Se a espera passar de 1 h, abre também o incidente de saúde `cluster` (veja acima).
+
+*Fonte: maestro/convergencia.py:1-110; maestro/relato.py:1-153; maestro/diagnostico.py:1-133; maestro/config.py:408*
+
+---
+
+## QA sob demanda (`qa_sob_demanda.py`)
+
+### Para que serve
+
+Pede a rodada do agente de QA **antes do cron**, quando a fila do que pode começar agora fica abaixo do mínimo da raia. Em 27 e 28/11/2026, a `nota-carioca-v2` ficou sem trabalho de dia: às 08:13 havia 1 issue em In Progress, nenhuma na Todo e 1 dos 24 executores trabalhando, porque o cron do QA só rodava às 20:00, 23:00 e 05:00 BRT. Além disso, três rodadas seguidas contaram 28, 47 e 36 "elegíveis" e não criaram nada, porque o `list_issues` não traz os links de bloqueio.
+
+### Quando roda
+
+A cada tick, para cada raia com `qa` em `raias.json`. Na `nota-carioca-v2`: `agendamento` `qa-nota-carioca-v2`, `minimo` **10**, `intervaloMin` **120**.
+
+### O que verifica
+
+Mede a **fila elegível**: Backlog e Todo sem delegate, sem `Bloqueio`/`Parado`/`Gate`/`Adiar`, sem bloqueadora aberta, fora as que uma pessoa tirou da delegação automática e, com limite por domínio, só as que cabem. Só pede a rodada se **todos** os portões estão livres: fila abaixo do mínimo; esteira e fila sem pausa; sem drenagem; disjuntor fechado; agendamento ativo; nenhuma rodada da raia na fila ou rodando; e passou o intervalo (120 min) desde o início da última rodada (do cron ou sob demanda).
+
+### O que faz
+
+Cria a execução do agente do agendamento com um **cabeçalho** na frente do prompt: "**Rodada extra da raia &lt;nome>, pedida pela esteira em dd/mm/aaaa, HH:MM BRT: a fila secou**" (ou "está abaixo do mínimo de 10"), o número medido, o que ficou de fora (por dependência, por domínio, por label, até 10 KEYs por grupo) e quantos executores trabalham. Instrui a usar esse número em vez de contar de novo, e que cada issue nova precise poder começar já, sem bloqueadora aberta. Se a rodada começar mais de 1 h depois do pedido, o agente conta de novo.
+
+Se o It's a Plan der erro: só log, e a raia tenta de novo em 15 min. Pedido recusado (4xx) desfaz a intenção; o que pode ter valido (5xx, timeout) respeita o intervalo. O `/status` mostra `fila_elegivel`, a última rodada, o `motivo` de não pedir e o último erro. O histórico grava `qa_sob_demanda`.
+
+> Exemplo: fila elegível 4 (mínimo 10), esteira livre, última rodada há 3 h: pede a rodada. Se a última foi há 90 min, o motivo gravado é "intervalo de 120 min desde o início da última rodada (&lt;hora>)".
+
+> QA vê: o fim da rodada na `qa-rodadas`, com raia, resposta final e custo. Quando o motivo muda, uma linha no log do Maestro.
+
+*Fonte: maestro/qa_sob_demanda.py:1-60, 120-310; config/raias.json:1572*
+
+---
+
+## Autonomia: o que a esteira resolve sem pessoa (`autonomia.py`)
+
+### Dependência escrita só no texto
+
+**Problema.** O executor bloqueia com `dependência` e cita as bloqueadoras no `Bloqueio — KEY`, sem a relação `blocks`. Em 19/11/2026, 29 das 34 issues da Iplan em dependência estavam assim, e cada uma virou pedido a uma pessoa.
+**O que faz.** Lê as KEYs dos projetos das raias nas linhas do registro que falam de dependência (`depend`, `bloque`, `aguard`, `espera`, `antes d`, `primeiro`; sem nenhuma, o registro inteiro; exceto a própria issue) e as grava no campo `Depende de`. A issue volta sozinha quando todas fecham.
+
+### Decisão humana com opção recomendada
+
+A **primeira opção** da pergunta é a que o agente recomenda. Sem resposta, sem **Manter** e sem comentário de pessoa por **4 h** (`MAESTRO_DECISAO_AUTO_S`; 0 desliga), contadas **só em dia útil (segunda a sexta), entre 08:00 e 20:00** (`MAESTRO_DECISAO_AUTO_JANELA`), o Maestro grava a decisão como se uma pessoa a tivesse escolhido (`Resposta humana` e `Decisão — KEY`, em nome de `Esteira (política: opção recomendada sem resposta)`) e avisa no `resumo`: `KEY: sem resposta no prazo, a esteira seguiu com a opção recomendada: <opção>.`
+
+**Quando NÃO vale** (o item diz `Sem decisão automática: <motivo>. A issue espera uma pessoa.`):
+- uma pessoa comentou; o Risco é Alto; a raia é Terraform; já foi seguida uma vez nesta issue;
+- o texto (pergunta, opções, registro) cita segredo, senha, credencial, token, chave, acesso, permissão, conta, produção, apagar/excluir/deletar, LGPD, dado pessoal, CPF, jurídico, contrato, custo, pagamento, orçamento, ruleset, bypass, admin, IAM, DNS, firewall, state, privacidade, segurança ou cidadão (a palavra "acessível" ou "acessibilidade" **não** conta);
+- a pergunta ou a opção recomendada falam em **cancelar**.
+
+> Exemplo: uma issue bloqueia numa **sexta às 19:00** com a pergunta "Aplicar paginação por cursor ou por página?" e a opção 1 "Cursor". 19:00 + 4 h = 23:00, fora da janela, então a decisão vence na **segunda às 08:00**. O item diz: "Sem resposta até 14/12 08:00, a esteira segue com a opção recomendada: Cursor. Para impedir, responda, escolha outra opção ou clique Manter." Responder ou clicar Manter antes dessa hora é o veto.
+
+### Validação inconclusiva revalida sozinha
+
+Depois de 6 h (`MAESTRO_INCONCLUSIVA_REVALIDAR_S`) sem ninguém mexer, a validação inconclusiva roda de novo, **uma vez por issue**. Boa parte dos inconclusivos é staging, conta de teste ou critério sem superfície, que a nova validação resolve. Histórico: `auto_revalidation`; a decisão automática é `auto_decision`.
+
+> QA vê: no post da issue em `esteira`, o comentário `Decisão — KEY` com "Por: Esteira (política: opção recomendada sem resposta)" e o aviso no `resumo`.
+
+*Fonte: maestro/autonomia.py:1-150; docs/contrato.md §5.3; maestro/config.py:385-387*
+
+---
+
+## Resumos das 09h e 21h (`digest.py`)
+
+### Para que serve
+
+Dar um retrato do dia no `resumo` (sempre silencioso). Roda na etapa `resumos` do tick, no fuso `LOCAL_TZ`, nas horas **9 e 21**. Cada um sai **uma vez por dia**. Um resumo que fica mais de **3 h atrasado** (Maestro fora do ar) é descartado, e na primeira partida do Maestro nenhum resumo é enviado.
+
+### Resumo das 09h (`Bom dia! Resumo das 09h de dd/mm`)
+
+1. `Decisões esperando resposta (N)`: as issues paradas por `decisão humana`, da mais antiga à mais nova pelo início do bloqueio. Cada linha: `- KEY (há <idade>; quem decide: <nomes>): <pergunta, até 120 caracteres>`. Quem decide são as pessoas **mencionadas com `@usuario`** no último `Bloqueio — KEY` ou `Parado — KEY` do agente (agente não conta; sem menção: "sem indicação"). Até 15 linhas, depois `… e mais N`, e "Onde responder: no post da issue (quem opera a esteira) ou no qa, numa mensagem que cite a KEY (quem só relata ao QA)."
+2. `Outras paradas/bloqueadas (N)`: `- KEY (labels; tipo de bloqueio; há <idade>): título`.
+3. Por raia: `**<raia>** — Fila: N em Todo (até 10 KEYs)`, `Em andamento: ...`, `Aguardando homologação: ...`.
+
+### Resumo das 21h (`Resumo de dd/mm`)
+
+`Concluídas hoje: N (KEYs)`, `Devolvidas: N (KEYs)` (devolvidas, estacionadas), `Reverts: N`, as métricas do dia e `Tempo por fase (mediana): ...`.
+
+> Atenção: existem **dois** relatórios às 09h, e não são o mesmo. O resumo do Maestro (`resumo`, 09h e 21h) é sobre issues e raias. O `esteira-relatorio` (CronJob às **09:05**, vai ao `status`) é de infraestrutura: versões em execução, Jobs e execuções de agentes das últimas 24 h, lead time e gasto (até 1900 caracteres). O contrato também cita um "resumo diário às 09h" no `status`.
+
+*Fonte: maestro/digest.py:1-135; maestro/config.py:443; ops/relatorio.py; docs/contrato.md §7 e §11*
+
+---
+
+## Autocorreção do Maestro (reconciliação, retomada e varreduras)
+
+Mecanismos que mantêm o Maestro coerente com o mundo (GitHub e It's a Plan) depois de quedas, e que **não** geram item. Quase tudo grava a **intenção antes do efeito** e o tick seguinte termina o que ficou pela metade.
+
+| Mecanismo | O que corrige | Limites |
+|---|---|---|
+| Reconciliação (`reconcile.py`) | Intenção `merging` com PR já mergeado é adotada (nunca devolvida); PR aberto com o mesmo head repete o merge; head novo ou PR fechado devolve a issue à fila. Item cuja issue saiu da coluna por fora é esquecido. Item cuja issue mudou de projeto sai da esteira (e a issue fica onde está, com comentário). | Conferência de adoção de cada issue a cada 300 s |
+| Adoção | Issue em Homologação ou Aguardando Homologação com PR mergeado e sem item no banco vira item em `deploy`. | Espera a vaga como um trem de um PR só |
+| Varredura de cards (`cards_encerrados.py`) | Issue levada a Done/Canceled **por fora** da esteira ganha o card encerrado, para o post sair da visão do fórum. | Cada issue lida no máximo a cada 300 s; só com todos os boards carregados |
+| Execução terminada (`ended.py`) | Usa o histórico de execuções da issue e os Jobs do cluster para saber que um agente terminou antes do prazo de "morto" (30 min) ou de validação (90 min). | 60 s de assentamento; cache de 120 s (execuções) e 30 s (Jobs) |
+| Webhook (`hook.py`) | Evento do It's a Plan (issue, comentário, fim de execução) **acorda o tick na hora**; o intervalo de 20 s segue como rede de segurança. | Assinatura HMAC-SHA256, relógio a no máximo 5 min; conferência horária do cadastro do webhook |
+| Re-emissão única (`reemit.py`) | Quando o bot criou uma categoria nova no Discord, reemite os cards abertos e itens abertos da caixa, sem mencionar o plantão. | Uma vez só (marca `reemitido:convergencia`) |
+
+> QA vê: o webhook explica por que o Discord reage rápido; a varredura de cards explica por que um post de issue encerrada à mão eventualmente muda para concluída.
+
+*Fonte: maestro/reconcile.py; maestro/cards_encerrados.py; maestro/ended.py; maestro/hook.py:1-40; maestro/reemit.py*
+
+---
+
+## Watchdog do bot (saúde da própria esteira)
+
+### Para que serve
+
+Vigia a infraestrutura **da esteira** (Maestro, dispatcher, It's a Plan, Jobs, Flux), de fora. É diferente da saúde das raias, que vigia as entregas.
+
+### Quando roda e o que verifica
+
+A cada **60 s**, em modo somente leitura. Cada condição só vira incidente quando é real:
+
+| Condição (id) | Dispara quando |
+|---|---|
+| `maestro` | `/health` do Maestro não responde ou erra |
+| `maestro-tick-stale` | último tick completo há mais de **180 s** (ou `ok` falso) |
+| `dispatcher` | `/healthz` do dispatcher ≠ 200 |
+| `itsaplan-api` | API do It's a Plan fora do ar |
+| `jobs-failed:<motivo>` | Jobs de agente que falharam na **última hora**, agrupados por motivo |
+| `pods-pending` | pod de agente `Pending` há mais de **10 min** ("falta capacidade no node pool de agentes") |
+| `workload:<tipo>/<nome>` | Deployment/StatefulSet da esteira sem todas as réplicas prontas |
+| `flux` | Kustomization `esteira` do Flux não `Ready` |
+| `flux-itsaplan` | HelmRelease `itsaplan` não `Ready` (`Unknown` é upgrade em andamento) |
+
+`workload:` e `flux` precisam durar **2 rodadas** seguidas (todo deploy os deixa brevemente verdadeiros). Uma verificação que o cluster recusa vira "desconhecida" e **nunca incidente**.
+
+### O que faz
+
+Abre **uma** mensagem no `incidentes` por causa (menciona o plantão), a edita enquanto a condição muda e a resolve depois de **2 rodadas limpas** (`... resolvido após N min`). Condições relacionadas são agrupadas sob uma causa-mãe: um workload fora é pai do serviço que ele roda, e `maestro-tick-stale` é filho de `maestro`. O texto de `maestro-tick-stale` diz o último tick e o tick em andamento: etapa que muda = tick lento; etapa que não sai do lugar = tick preso; nenhum tick em andamento = laço parado.
+
+O CronJob `esteira-budget` (de hora em hora) alerta em **80% e 95%** do orçamento da virtual key do Bifrost. Orçamento esgotado abre o disjuntor global por 30 min e um item com **Liberar agora**; 2 erros seguidos de provedor abrem por 15 min.
+
+*Fonte: bot/esteira_bot/watchdog.py:1-255; bot/esteira_bot/incidents.py:1-226; ops/budget.py; docs/contrato.md §5.6 e §11*
+
+---
+
+## Atualização automática do It's a Plan (`itsaplan_versao*.py`)
+
+### Para que serve
+
+O It's a Plan fica **fora do Renovate**: uma versão dele pode rodar migração de banco que não volta (a 1.10.0 rodou), então só o Maestro o atualiza, com a esteira **drenada**, e o Flux nunca faz rollback sozinho. Desligável com `MAESTRO_ITSAPLAN_UPDATE`.
+
+### Regra de versão
+
+| Tipo | Muda | Quando entra |
+|---|---|---|
+| patch | o Z (1.10.0 para 1.10.1) | sozinho, na janela **03:00 a 05:00** (America/Sao_Paulo), com a esteira drenada |
+| minor | o Y (1.10.1 para 1.11.0) | idem |
+| major | o X (1.x para 2.0.0) | só depois de alguém com o cargo `maestri-admin` clicar em **Aprovar atualização**, e então **na hora, sem janela** |
+
+Só a release `X.Y.Z` do `croffasia/itsaplan` vale (rascunho e pré-release ficam de fora). Uma atualização por vez.
+
+### Passo a passo
+
+1. **Consulta**, no máximo de hora em hora e sem atualização em andamento: compara a release mais nova com a tag fixada em `deploy/itsaplan.yaml` (raia `esteira`) e com a versão que a API em execução diz ter (`GET /docs/json`). Se o cluster ainda roda versão diferente da fixada, uma atualização anterior não convergiu: espera. Versão já recusada ou que já falhou não volta.
+2. **PR** `maestro/itsaplan-vX.Y.Z`, título `chore(itsaplan): It's a Plan X.Y.Z`: um commit que troca **só a linha da tag**. O corpo traz o link da release, o tipo, a versão atual e, só informativo, o `@itsaplan/runner` da release contra o da imagem local. Major abre também o item de aprovação.
+3. **Espera:** patch e minor, dentro da janela; major, aprovado. Em qualquer caso: esteira da raia sem pausa, disjuntor fechado, nada ocupando a main da raia, nenhum deploy dela em andamento, PR em dia com a main (senão o Maestro pede update-branch ao GitHub e espera o CI novo, tentando de novo após 15 min) e checks obrigatórios verdes. Check vermelho, ou PR que deixou de ser o que o Maestro criou, vira o item `itsaplan-versao:atencao` e nada é mergeado.
+4. **Drenagem e merge:** pede drenagem (`by = maestro:itsaplan`) com prazo que cobre a espera e a verificação (45 min + 30 min de folga). Com a esteira **ociosa** (nenhum Job de agente ativo), confere de novo que o PR muda **só** `deploy/itsaplan.yaml` e só a tag, e faz `gh pr merge --squash --match-head-commit <head>`. Se a janela acaba antes de a esteira ficar ociosa (patch/minor), solta a drenagem, avisa em `resumo` ("a janela de atualização acabou antes de a esteira ficar ociosa; tento de novo na próxima noite") e repete na noite seguinte. Merge recusado 3 vezes: solta a drenagem e abre item.
+5. **Verificação** (a drenagem fica até aqui): sucesso = HelmRelease `itsaplan` `Ready=True` na versão nova **e** a API dizendo a versão nova, dentro de **45 min** (`MAESTRO_ITSAPLAN_VERIFY_TIMEOUT_S`). Solta a drenagem e avisa `It's a Plan atualizado: 1.10.0 → 1.10.1`. Falha = o controller desistiu (`Stalled=True` na versão nova) ou o prazo acabou: solta a drenagem e abre o item `itsaplan-versao:falha:<versão>` com a mensagem do HelmRelease, **o que não fazer** (não reverter o PR nem fixar a tag antiga às cegas) e o caminho de restauração (o `pg_dump` que o init container `migrate` deixa no PVC `itsaplan-api-backups`; restaure no banco `itsaplan` e só então fixe a tag anterior). Tem **Ciente**. Aquela versão nunca é tentada de novo sozinha.
+6. **Pessoa no caminho:** PR fechado sem merge = versão recusada (uma mais nova abre outro PR); PR mergeado por pessoa = o estado se limpa e o Maestro não acompanha esse deploy.
+
+### O item de aprovação (major)
+
+Título `It's a Plan X.0.0 (versão maior) aguarda aprovação`, com as notas da release, o PR e o aviso "versão maior pode trazer migrações de banco que não voltam e mudanças que quebram o que a esteira usa". Botões: **Aprovar atualização** e **Agora não** (os dois exigem `maestri-admin`). **Aprovar** resolve o item e o tick seguinte drena e mergeia na hora. **Agora não** fecha o PR, descarta aquela versão e resolve o item; uma major mais nova abre outro pedido. O clique de outra versão, sem pedido pendente ou já decidido é recusado (409). Só vale com o PR em fase de espera.
+
+> Exemplo: sai a 1.10.1 às 22:00 (patch). O PR abre às 22:xx e fica esperando. Às 03:00 a janela abre, o Maestro drena a esteira, confere o PR, mergeia e o Flux atualiza o HelmRelease. Às 03:30, se a API responde `1.10.1`, o `resumo` recebe "It's a Plan atualizado: 1.10.0 → 1.10.1". Sem ninguém. Se for a 2.0.0, nada acontece além do PR e do item até um admin aprovar.
+
+> QA vê: o PR `chore(itsaplan): It's a Plan X.Y.Z` no repositório da esteira, o aviso no `resumo`, e os itens `itsaplan-versao:major:<versão>`, `itsaplan-versao:atencao` ou `itsaplan-versao:falha:<versão>` no `precisa-de-voce`. Durante a drenagem, as raias ficam sem iniciar nada novo: não é falha. A drenagem de uma pessoa (`/drenar`) nunca é tocada pelo Maestro, e enquanto ela durar a atualização espera.
+
+### Atualizações do resto (Renovate)
+
+As demais versões (opencode, oh-my-openagent, `@itsaplan/runner`, discord.py, Litestream, imagens base) são fixadas no repositório: o Renovate abre o PR, o CI faz build e smoke, e o automerge acontece **só entre 03:00 e 05:00** (America/Sao_Paulo), todo dia. Jobs em andamento terminam na versão antiga. Reverter é reverter o commit. O Maestro também faz limpeza: retenção de eventos de 14 dias e de histórico de 30 dias, e `VACUUM` semanal.
+
+*Fonte: maestro/itsaplan_versao.py:1-257; itsaplan_versao_regras.py; itsaplan_versao_estado.py; itsaplan_versao_fim.py; itsaplan_versao_pr.py; itsaplan_versao_textos.py; renovate.json; docs/contrato.md §5.3, §5.6 e §11*
+
+---
+
+## Linha do tempo de exemplo
+
+Exemplo, com os limites reais, de uma main que quebra na `nota-carioca-v2`:
+
+| Hora | O que acontece | Quem age |
+|---|---|---|
+| 18:00 | Commit na main com CI vermelho; suspeita aberta e jobs reexecutados uma vez | Maestro |
+| 18:05 | Reexecução volta vermelha repetindo o teste; **confirmada**; aviso `[Nota Carioca v2] main vermelha...` no `resumo` | Maestro |
+| 18:06 | Issue `urgent` com `**Main quebrada:** ...` vai a um integrador livre; entregas que falham nos mesmos checks ficam seguradas | Maestro |
+| 18:30 | 30 min desde o início: abre o incidente `saude:nota-carioca-v2:main-quebrada` no `incidentes`, com plantão mencionado | Vigia de saúde |
+| 20:00 | Segurada há mais de 2 h: abre também `saude:...:segurada`, listando as entregas | Vigia de saúde |
+| 20:20 | Integrador mergeia o conserto; branch verde; modo acaba; seguradas ganham update-branch | Maestro |
+| 20:21 | Incidentes de saúde resolvidos ("A condição sumiu."), `saude_resolvido` com a duração | Vigia de saúde |
+
+Se a branch não voltar em 4 h, o item `main-quebrada-prazo:<raia>` chega ao `precisa-de-voce`, e é aí, só aí, que uma pessoa é chamada.
+
+---
+
+## O que a QA deve saber (resumo prático)
+
+- Um item no `precisa-de-voce` pede decisão ou conferência. Um incidente no `incidentes` conta que algo travou; o Maestro resolve sozinho quando a condição some.
+- A mesma causa gera **uma** mensagem, editada. Se parecer duplicada no `incidentes`, confira o id (`saude:<raia>:<condição>`): condições diferentes de uma mesma raia são mensagens diferentes.
+- Issues `teste intermitente: ...`, `Relato: deploy de ... não convergiu`, issues `Main quebrada:` e `Deploy quebrado:` são geradas pela própria esteira e não são pedidos de pessoa.
+- Incidente do OPS **não** entra em raia. Se ele aparecer numa raia, a guarda "fora da raia" o tira (comentário `Fora da raia — KEY`).
+- Decisão automática só acontece em dia útil, das 08:00 às 20:00, e nunca em assunto sensível: sexta à noite a esteira espera até segunda.
+- Atualização do It's a Plan: patch e minor entram de madrugada sem ninguém; major só com o clique de um admin.

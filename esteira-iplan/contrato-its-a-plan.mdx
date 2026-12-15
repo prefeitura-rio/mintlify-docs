@@ -1,0 +1,897 @@
+---
+title: "Contrato com o It's a Plan"
+description: "Campos, colunas, labels, comentários, Precisa de você, Jira e API."
+noindex: true
+---
+
+A esteira separa duas coisas. O **estado de máquina** vive em campos tipados, colunas e labels do It's a Plan. A **narrativa para pessoas** vive em comentários com título fixo. O Maestro (o programa determinístico, sem IA, que move as issues) lê os campos, as colunas e as labels. Ele não interpreta comentário nenhum, com poucas exceções que estão listadas na seção 4.
+
+Para quem faz QA, isso dá uma regra prática: **se o campo e o comentário se contradizem, vale o campo**.
+
+> Regra: o contrato nunca usa ids fixos. Colunas, labels, campos e iniciativas são achados por nome em cada projeto (`Meta.from_project`). Um nome renomeado à mão no It's a Plan derruba a etapa que o usa (`column_named` levanta erro) e o Maestro registra a falha no log.
+
+*Fonte: docs/contrato.md:687-692; maestro/model.py:52-85; maestro/model.py:72-78*
+
+## 1.1 Onde a esteira mora no It's a Plan
+
+| Item | Valor | Observação |
+|---|---|---|
+| Time | `IPLAN` | `agentes.json` `time`; o sync acha o time pelo nome |
+| Projeto padrão | `DEV` (Desenvolvimento) | raias de código sem projeto próprio; guarda também `QA contínuo`, `Curadoria` e `Releases` |
+| Projeto de operação | `OPS` (Operação e Infraestrutura) | raias GitOps/Terraform, incidentes, `Nova raia` |
+| Projetos de código por produto | `NOTA` (Nota Carioca) e `SISG` (SISGEN) | `projetosCodigo`; cada um tem a raia do produto como iniciativa |
+| Raia | uma **iniciativa** do projeto | o título da iniciativa é o `nome` da raia; o Maestro acha a raia pela iniciativa da issue |
+| Raia do Nota Carioca v2 | iniciativa `Nota Carioca v2` no projeto `NOTA` | repo `prefeitura-rio/nota-carioca-v2`, branch `main`, deploy por `flux` |
+| Iniciativas do mecanismo | `QA contínuo` (em todo projeto), `Curadoria` e `Releases` (só no `DEV`) | não são raias: issue delas nunca vai a executor |
+| Chave da issue (KEY) | `<projeto>-<número>` | `DEV-12`, `OPS-3`, `NOTA-483` |
+| URL da issue | `<ITSAPLAN_WEB_URL>/<teamRef>/issue/<KEY>` | é o link que aparece em cards e comentários |
+
+*Fonte: config/raias.json (entrada `nota-carioca-v2`); ops/itsaplan_sync.py:60-70; maestro/events.py:57-58; maestro/model.py:23-24*
+
+> Regra: issue de um projeto das raias que não esteja numa iniciativa de raia fica **fora da esteira**: ninguém a delega nem a mergeia. Se ela estiver na `Todo` por mais de 10 min, o Maestro abre o item "Issue sem raia" na caixa. Se estiver em outra coluna aberta por mais de 24 h, entra no item único `sem-raia-paradas`.
+
+*Fonte: docs/contrato.md:857-858; maestro/vigias_globais.py:136-175; maestro/config.py:399-400*
+
+> QA vê: no card da issue no It's a Plan, o campo **Iniciativa**. Se estiver vazio, a esteira ignora a issue.
+
+## 2. Campos tipados do projeto
+
+O arquivo `config/itsaplan/campos.json` declara 22 campos (o `Domínio` aparece duas vezes, uma por projeto). Todos são criados em todos os projetos das raias (`DEV`, `OPS`, `NOTA`, `SISG`), menos o `Domínio`, que só vai ao projeto que ele cita.
+
+Campos `select` são gravados por **id de opção** (o agente lê os ids em `get_project` → `customFields`). Campos `text`, `url` e `markdown` são gravados por `value`. Limpar um campo é gravar `null` (no select, `optionIds: []`).
+
+### 2.1 Tabela completa
+
+Legenda de "quem": *executor* inclui o integrador, que grava os mesmos campos na entrega. *guarda* é o programa que envolve cada execução de agente. *Maestro* é o programa determinístico.
+
+| Campo | Tipo | Quem preenche | Quando | Regra de validade | Exemplo |
+|---|---|---|---|---|---|
+| `Risco` | select: `Baixo`, `Normal`, `Alto` | executor | junto com o comentário `Plano — KEY` | obrigatório na entrega; define quais provas se exigem e se a decisão automática vale (nunca com `Alto`) | `Normal` |
+| `PR` | url | executor | antes de publicar `Entrega — KEY` | PR aberto, **não draft**, do **repositório da raia**; URL de PR de outro repositório é recusada. Numa revalidação de merge existente pode ser PR já mergeado | `https://github.com/prefeitura-rio/nota-carioca-v2/pull/512` |
+| `Revisão 6.1` | select: `APROVADO`, `REPROVADO` | revisor 6.1 (subagente do executor) | junto com `Revisão — KEY` | só `APROVADO` com `SHA revisado` igual ao head do PR (ou head que só acrescenta merges automáticos da branch da raia) vale | `APROVADO` |
+| `SHA revisado` | text | revisor 6.1 | junto com `Revisão — KEY` | 40 hex do head revisado. O Maestro normaliza (sem crase nem espaço, minúsculo, ≥ 7 hex) antes de comparar | `3f2a9c0d…` (40 caracteres) |
+| `Validação 6.2` | select: `APROVADO`, `REPROVADO`, `INCONCLUSIVO` | validador | junto com `Validação de Staging — KEY` | o Maestro **limpa** os três campos 6.2 antes de acionar o validador; só aceita o veredito gravado depois | `APROVADO` |
+| `Classificação 6.2` | select: `regressão`, `critério`, `inconclusivo` | validador | só se `REPROVADO` ou `INCONCLUSIVO` | vazio quando aprovado. `regressão` provoca revert do merge; `critério` não | `critério` |
+| `SHA validado` | text | validador | junto com `Validação de Staging — KEY` | tem de ser igual ao SHA implantado (do último `Homologação — KEY`); execução do validador terminada; autor da alteração = o validador acionado, quando o feed registra | `3f2a9c0d…` |
+| `Tipo de bloqueio` | select: `passageiro`, `dependência`, `decisão humana`, `validação inconclusiva` | executor; o Maestro grava `validação inconclusiva` | toda vez que aplica `Bloqueio` ou `Parado` | exigido pela guarda na saída de um executor bloqueado | `decisão humana` |
+| `Depende de` | text | executor | com `Tipo de bloqueio = dependência` quando a bloqueadora é de outro projeto | KEYs separadas por vírgula, `;` ou espaço | `OPS-11, DEV-3` |
+| `Pergunta` | text | executor | com `decisão humana` | uma pergunta objetiva; o Maestro tira crase e negrito e corta em 500 caracteres | `Manter o campo antigo por uma versão?` |
+| `Opções` | markdown | executor | com `decisão humana` | de 2 a 8 linhas, uma por opção, `- Rótulo — consequência`; a **primeira é a recomendada** | ver exemplo abaixo |
+| `Plano de infra` | markdown | executor | antes da entrega na raia Terraform | sem ele o Maestro devolve a entrega; cada endereço destruído ou recriado vai literal | `helm_release.valkey["staging"]` |
+| `Resposta humana` | markdown | **só o Maestro** | quando uma pessoa responde (ou a política da opção recomendada) | nunca gravada por agente; é limpa no desbloqueio, salvo quando o desbloqueio é a própria resposta | `Quem: Ana (discord:…)` / `Opção: …` / `Texto: —` |
+| `Sessão do executor` | text | guarda | automático | `ses_…`, usado para retomar a mesma sessão | `ses_2c1f…` |
+| `Guarda` | text | guarda | automático | `<agente> <versão> <ISO-8601>` | `esteira-executor-3 1.42.0 2026-12-08T14:03:11Z` |
+| `Esteira` | select: `na fila`, `CI da fila`, `pronta`, `deploy`, `aguardando cluster`, `plano`, `aguardando aplicação`, `aplicando`, `validação`, `aprovada`, `devolvida`, `parada` | **só o Maestro** | a cada transição da esteira (reescrito a cada tick enquanto divergir) | espelho da fase do item; ver seção 3.3 | `validação` |
+| `Jira` | url | agente `esteira-jira` | na criação da issue | sem este campo o Maestro não devolve nada ao Jira | `https://iplanrio-pcrj.atlassian.net/browse/NFSE-123` |
+| `Release` | select: `preparando`, `aguardando confirmação`, `publicando`, `em produção`, `falhou`, `rollback`, `revertida`, `cancelada`, `nada a publicar` | agente `esteira-release` | a cada fase da issue de release | tem de ser coerente com a coluna (ver nota) | `publicando` |
+| `Versões da release` | markdown | `esteira-release` | junto com `Plano de release — KEY` | uma linha por raia | `- nota-carioca-v2: v1.4.0 (a1b2c3d4e5f6)` |
+| `Runs de produção` | markdown | `esteira-release` | ao achar o run de produção de cada raia | um link por raia | link do run do GitHub Actions |
+| `Versão de produção` | text | `esteira-release` | nas issues entregues, ao fechar a release | `<raia> v<X.Y.Z>` | `nota-carioca-v2 v1.4.0` |
+| `Domínio` (NOTA) | select, 24 opções | curador (grava direto), QA ao criar a issue; o executor corrige no `Plano` | na criação e na curadoria | uma especificação de `docs/paridade/<domínio>.md` ou `transversal` (mais de um domínio, ou nenhum). **O Maestro limita as issues do mesmo domínio em andamento** (`dominioMax`, 3 na raia Nota Carioca v2) | `emissao-nfse` |
+| `Domínio` (SISG) | select, 24 opções próprias do SISGEN | idem | idem | só no projeto `SISG`; o mesmo nome em dois projetos nunca se cruza | `precos` |
+
+Exemplo de `Opções` (o rótulo vira o botão; a consequência vem depois do ` — `):
+
+```text
+- Manter o campo por uma versão — o app antigo segue funcionando até o próximo release
+- Remover o campo já — o app antigo quebra no deploy desta issue
+```
+
+*Fonte: config/itsaplan/campos.json:2-217; docs/contrato.md:694-744; agents/protocolo.md:57-84; maestro/pergunta.py:25-33,88-102; maestro/lane.py:170 (Tipo de bloqueio gravado pelo Maestro)*
+
+As 24 opções de `Domínio` no `NOTA` são: `administracao-tarefas`, `cadastro`, `cancelamento-substituicao`, `confissao-constituicao`, `consulta-impressao`, `creditos-conta-carioca`, `declaracoes-regimes`, `desif`, `documentos-nacionais`, `emissao-nfse`, `fiscalizacao`, `guia-nacional`, `guias-municipais`, `identidade`, `incentivo-sorteio-eventos`, `mensageria-notificacoes`, `mobile-publico`, `modelo-de-dados`, `relatorios-livro-fiscal`, `remas`, `retencao-tomador`, `simples-nacional`, `webservices-soap` e `transversal`.
+
+*Fonte: config/itsaplan/campos.json:154-185*
+
+> Atenção: o contrato diz que só o Maestro grava `Tipo de bloqueio = validação inconclusiva`. No código, o Maestro também grava `decisão humana` quando uma issue é reprovada na validação pela 2ª vez (ela vai a `Blocked` sem `Pergunta` nem `Opções`). Nesse caso o item da caixa é o de bloqueio sem pergunta (seção 5.2), e não um item de decisão com botões de opção.
+>
+> *Fonte: maestro/lane.py:169-172; docs/contrato.md:705*
+
+> Atenção: o campo `Release` deve combinar com a coluna da issue de release. Pela tabela de `agents/release.md`: `preparando`, `aguardando confirmação`, `publicando`, `falhou` e `rollback` ficam em `In Progress`; `em produção` fica em `Done`; `revertida`, `cancelada` e `nada a publicar` ficam em `Canceled`. A guarda confere essa coerência.
+>
+> *Fonte: agents/release.md:19-29; docs/contrato.md:743*
+
+### 2.2 Regras de validade (o Maestro falha fechado)
+
+**Entrega válida.** Para o Maestro aceitar uma issue em `Aguardando Homologação`, todas estas condições valem ao mesmo tempo:
+
+| # | Condição | Se falhar |
+|---|---|---|
+| 1 | `Risco` preenchido | devolve à `Todo` com `Homologação — KEY` |
+| 2 | `PR` aberto, não draft, do repositório da raia | idem |
+| 3 | `Revisão 6.1 = APROVADO` e `SHA revisado` igual ao head do PR (ou head que só acrescenta merges automáticos da branch) | idem |
+| 4 | CI do head conforme o perfil da raia. O executor entrega com CI **em andamento**; quem o espera é o Maestro | CI vermelho: reexecuta uma vez os jobs do GitHub Actions; vermelho de novo, devolve. Pendente há mais de 3 h, devolve |
+| 5 | Sem conflito com a branch da raia | devolve; vai antes a um integrador |
+| 6 | Em raia com `caminhos`, todos os arquivos do PR casam um padrão | devolve com a lista dos arquivos de fora |
+
+Devolução antes do merge **não conta como reprovação**.
+
+*Fonte: docs/contrato.md:721-745; agents/protocolo.md:254; maestro/config.py:408*
+
+**Ciclo de vida dos campos.** O Maestro limpa campos ao transicionar, para nenhum valor velho valer.
+
+| Transição | O que o Maestro limpa |
+|---|---|
+| Devolvida **depois** do merge | `PR`, `Revisão 6.1`, `SHA revisado`, `Plano de infra` e os três da 6.2 |
+| Devolvida **antes** do merge | `Revisão 6.1` e `SHA revisado`, quando a 6.1 não vale para o head |
+| Desbloqueada | `Tipo de bloqueio`, `Pergunta`, `Opções`, `Depende de` e uma `Resposta humana` antiga |
+| Desbloqueada **pela resposta de uma pessoa** | tudo acima, **menos** `Resposta humana` (o executor lê a nova) |
+
+*Fonte: docs/contrato.md:734-737; maestro/triage.py:23-27,45-58*
+
+**O que a guarda confere na saída de cada execução** (falha fechada, saída 3 "desfecho incompleto"):
+
+| Papel | Tem de estar gravado |
+|---|---|
+| Executor em `Aguardando Homologação` | `Risco`, `PR`, `Revisão 6.1 = APROVADO`, `SHA revisado` (o CI não: ele pode estar em andamento) |
+| Executor bloqueado | `Tipo de bloqueio`; com `decisão humana`, também `Pergunta` e de 2 a 8 `Opções` |
+| Integrador | o mesmo do executor, com `Revisão 6.1` e `SHA revisado` gravados **nesta** execução; ou a devolução aos executores (label `Precisa de executor` em `Todo`/`In Progress`) |
+| Validador | `Validação 6.2`, `SHA validado` e, se não aprovado, `Classificação 6.2`, todos gravados nesta execução |
+| Release | `Release` coerente com a coluna |
+
+*Fonte: docs/contrato.md:738-743*
+
+## 3. Colunas, labels e fases
+
+### 3.1 Colunas
+
+As colunas são as mesmas em todos os projetos e são criadas pelo sync com um `stateType` fixo.
+
+| Coluna | `stateType` | Significado | Quem move a issue para cá |
+|---|---|---|---|
+| `Backlog` | backlog | fila de espera; issue criada por QA, Jira ou curador nasce aqui, sem delegate | quem cria; o Maestro a sobe para `Todo` |
+| `Todo` | unstarted | pronta para delegar | o Maestro (reabastecimento do Backlog, devolução, retomada); pessoa que arrasta para `Todo` num bloqueio também destrava |
+| `In Progress` | started | um executor ou integrador trabalha | o **executor** (ou integrador) ao assumir |
+| `Aguardando Homologação` | started | entregue; espera o Maestro conferir | o **executor** ao entregar |
+| `Homologação` | started | PR mergeado; deploy e validação 6.2 em curso | o **Maestro** |
+| `Done` | completed | aprovada em staging (ou via rápida) | o **Maestro**; só excepcionalmente o executor, em `Já resolvida` |
+| `Blocked` | started | estacionada por `Bloqueio` ou `Parado` | o **Maestro** (o agente aplica a label; o Maestro move e retira o delegate) |
+| `Canceled` | canceled | encerrada sem entrega | botão **Cancelar issue**, QA (relato), curador (proposta aprovada) |
+
+*Fonte: config/itsaplan/campos.json:219-252; agents/protocolo.md:53; docs/contrato.md:655-657; maestro/model.py:10-14*
+
+> Regra: `Homologação` e `Done` são sempre do Maestro. Executor que tenta mover para lá viola o protocolo. A exceção é o `Já resolvida — KEY`, em que o executor leva a issue a `Done` sem PR e o Maestro só avisa o Jira.
+
+*Fonte: agents/protocolo.md:53,106; docs/contrato.md:861-863*
+
+Fluxo normal, só com as colunas:
+
+```text
+Backlog -> Todo -> In Progress -> Aguardando Homologação -> Homologação -> Done
+                       |                    ^
+                       v                    | (devolvida antes do merge)
+                    Blocked ----------------+-> Todo (resposta, retomada, triagem)
+```
+
+### 3.2 Labels
+
+| Label | Quem aplica | Quem tira | Efeito |
+|---|---|---|---|
+| `Bloqueio` | executor/integrador (impedimento real); Maestro (retomadas esgotadas) | Maestro, ao desbloquear | issue estacionada em `Blocked`, sem delegate; abre item na caixa conforme o tipo |
+| `Parado` | executor (execução interrompida); Maestro (2ª reprovação, retomadas esgotadas, validação sem veredito) | Maestro | igual ao `Bloqueio` |
+| `Reprovado homologação` | Maestro, ao devolver por reprovação na 6.2 | Maestro, ao levar a `Done` | a issue **passa na frente** na delegação |
+| `Gate` | pessoa | pessoa | **não executável**: nunca é delegada nem sobe do Backlog; pesa no resumo de saúde `backlog-preso` |
+| `Adiar` | pessoa ou curador (proposta aprovada) | pessoa | **não executável**, mesmo efeito do `Gate` |
+| `Relato` | bot (`/qa`, mensagem no `qa`); Maestro (relato de infra) | nunca | relato do QA; **nunca vai a executor**; fica fora do quadro da raia |
+| `Jira` | agente `esteira-jira` | nunca | marca issue que veio de ticket do Jira |
+| `Release` | bot, ao abrir a issue de release | nunca | só em issue de release; **nunca com `Bloqueio`/`Parado`** |
+| `Precisa de executor` | integrador | Maestro, ao delegar a issue a um executor | o conflito não é mecânico: a issue volta ao pool dos executores |
+| `Aguardando decisão` | — | Maestro | **aposentada**. O Maestro a remove de toda issue aberta e escreve `Retomada — KEY` explicando. Decisão pendente hoje é `Bloqueio` + `decisão humana` |
+
+*Fonte: config/itsaplan/campos.json:253-264; docs/contrato.md:658-660,804-805; agents/protocolo.md:55; maestro/decisao.py:1-44; maestro/model.py:10-25*
+
+> Atenção: `campos.json` ainda lista `Aguardando decisão` entre as labels, então o sync a cria em todo projeto novo. O contrato e `decisao.py` dizem que ela está aposentada e é retirada das issues. Se aparecer num projeto, é resíduo, não um estado válido.
+>
+> *Fonte: config/itsaplan/campos.json:259; docs/contrato.md:660; maestro/decisao.py:14*
+
+### 3.3 O campo `Esteira`: fase interna e o que a QA vê
+
+O item da esteira (a entrega de uma issue) passa por fases internas. O Maestro escreve a opção correspondente no campo `Esteira`.
+
+| Fase interna | Opção de `Esteira` | Rótulo no card do Discord |
+|---|---|---|
+| `na_fila` | `na fila` | Na fila da esteira |
+| `trem` | `CI da fila` | No trem de merge (CI da combinação) |
+| `pronta`, `merging` | `pronta` | Pronta para o merge / Mergeando |
+| `deploy`, `reverting_push`, `revertendo` | `deploy` | Deploy em staging / Revertendo na main |
+| `aguardando_cluster` | `aguardando cluster` | Aguardando o cluster |
+| `plano_tf` | `plano` | Plano Terraform |
+| `aguardando_apply` | `aguardando aplicação` | Aguardando aplicação |
+| `aplicando` | `aplicando` | Aplicando Terraform |
+| `validacao` | `validação` | Em validação |
+| `done` | `aprovada` | Concluída |
+| `devolvida` | `devolvida` | Devolvida ao executor |
+| `parada` | `parada` | Parada — precisa de você |
+
+Fases só do card (não têm opção em `Esteira`): `delegada` (Delegada ao executor), `em_execucao` (Em execução), `bloqueada` (Bloqueada), `retomada` (Devolvida à fila), `aguardando_dominio` (Aguardando o domínio), `cancelada` (Cancelada).
+
+*Fonte: maestro/events.py:18-48; maestro/lane.py:67-75*
+
+> Regra: se o projeto ainda não tem a opção nova (por exemplo `CI da fila`), o Maestro grava a mais próxima: `CI da fila`→`na fila`; `aguardando cluster`, `plano`, `aguardando aplicação` e `aplicando`→`deploy`. O sync de 15 min cria as opções que faltam.
+>
+> *Fonte: maestro/events.py:47-48; ops/sync_projeto.py:35-44*
+
+> Atenção: `agents/protocolo.md` §2 lista só 8 opções para `Esteira` (`na fila`, `CI da fila`, `pronta`, `deploy`, `validação`, `aprovada`, `devolvida`, `parada`). O contrato e `campos.json` têm 12. Vale a lista de `campos.json`.
+>
+> *Fonte: agents/protocolo.md:76; config/itsaplan/campos.json:104-117*
+
+> QA vê: o campo **Esteira** no card da issue, a **tag da fase** no post do fórum `esteira` e o card editado no topo do post.
+
+## 4. Comentários estruturados
+
+Todo comentário de agente começa por `Título — KEY` na primeira linha. A KEY é a da issue (`NOTA-483`). **Nenhuma automação interpreta o texto**, com as exceções da última coluna.
+
+### 4.1 Catálogo
+
+| Comentário | Quem publica | Quando | Tamanho | O Maestro/bot lê? |
+|---|---|---|---|---|
+| `Execução — KEY` | executor/integrador | ao assumir ou retomar; editado para `entregue à esteira` ao entregar ou `encerrada` ao bloquear | ≤ 6 linhas | não |
+| `Plano — KEY` | executor | antes de implementar; 1ª linha = `Risco: Baixo\|Normal\|Alto` | ≤ 8 linhas | não (o risco vale pelo campo) |
+| `Revisão — KEY` | revisor 6.1 | ao revisar | ≤ 15 linhas | não (valem os campos) |
+| `Entrega — KEY` | executor | antes de mover para `Aguardando Homologação` | ≤ 10 linhas | não |
+| `Homologação — KEY` | **Maestro** | cada passo da esteira | ≤ 6 linhas | não; é o registro da esteira para pessoas e agentes |
+| `Validação de Staging — KEY` | validador | ao validar | ≤ 15 linhas | não (valem os campos). A guarda só aceita se os campos foram gravados nesta execução |
+| `Bloqueio — KEY` / `Parado — KEY` | executor/integrador; Maestro (`Parado`) | ao bloquear | ≤ 5 linhas | **sim**, em parte: o texto é o contexto que aparece junto da pergunta no Discord e, sem `Depende de`, as KEYs citadas viram dependência |
+| `Integração — KEY` | integrador | ao devolver aos executores um conflito não mecânico | ≤ 6 linhas | não |
+| `Decisão — KEY` | **Maestro** | ao registrar resposta de pessoa, política automática ou cancelamento | ≤ 4 linhas | não |
+| `Retomada — KEY` | Maestro (devolve à fila); executor (retoma sessão) | ao voltar à fila | ≤ 3 linhas | não |
+| `Já resolvida — KEY` | executor | issue já resolvida na branch e em staging | ≤ 8 linhas | não; o Maestro vê a issue em `Done` sem passar pela esteira e avisa o Jira |
+| `Pergunta — KEY` | **só o QA (e a sentinela)** | em relato, quando falta decisão que a investigação não resolve | ver abaixo | **sim: o bot** vira botões |
+| `Conclusão — KEY` | QA | fim do relato | ≤ 8 linhas | não; é repassada à thread do Discord |
+| `Aguardando raia — KEY` | QA ou `esteira-jira` | repositório da organização sem raia | ≤ 3 linhas | não |
+| `Raia criada — KEY` | Maestro | quando a `Nova raia` chega a `Done` | curto | não |
+| `Plano Terraform — KEY`, `Plano de release — KEY`, `Release — KEY` | Maestro / agente de release | raias Terraform e release | — | não (a release é acompanhada pelo campo `Release`) |
+
+Os textos fixos de ciclo (execução, plano, revisão, entrega) nascem no protocolo dos agentes. Os que o Maestro escreve nascem no código.
+
+*Fonte: agents/protocolo.md:313-331; docs/contrato.md:687-692; maestro/pergunta.py:105-112; maestro/triage.py:200-209; maestro/resolvida.py:1-12*
+
+> Atenção: o protocolo manda que `Revisão — KEY` tenha as três primeiras linhas "exatamente" (`**Revisão — KEY**`, `Veredito: …`, `SHA: …`) e `Validação de Staging — KEY` as quatro primeiras (`Classificação:` incluída). Nenhum código da guarda nem do Maestro lê essas linhas: a guarda confere os **campos** (`runner/guard/outcome.mjs`). O formato fixo serve a quem lê e a eventuais ferramentas de relatório (a release lê "links da Validação de Staging" para o roteiro de homologação; não li esse código).
+>
+> *Fonte: agents/protocolo.md:247,278; runner/guard/outcome.mjs:106*
+
+### 4.2 Modelos literais
+
+**Revisão** (revisor 6.1):
+
+```text
+**Revisão — NOTA-483**
+Veredito: APROVADO
+SHA: 3f2a9c0d1b7e4a5c8d9e0f1a2b3c4d5e6f708192
+(achados por severidade, local e reprodução; o que verificou)
+```
+
+**Validação de Staging** (validador):
+
+```text
+**Validação de Staging — NOTA-483**
+Veredito: REPROVADO
+Classificação: critério
+SHA: 3f2a9c0d1b7e4a5c8d9e0f1a2b3c4d5e6f708192
+Evidências: criterio-2-lista-cursos.png
+(ambiente, cenários, [Guarda da esteira <versão>], achados)
+```
+
+Com `APROVADO`, a linha de classificação é `Classificação: —`. Sem evidências, escreve-se `Evidências: nenhuma (<motivo>)`; isso nunca muda o veredito.
+
+**Entrega** (executor), ≤ 10 linhas, com estes elementos:
+
+```text
+**Entrega — NOTA-483**
+PR: <URL> · SHA: <head>
+checks: em andamento — <URL do PR>/checks
+O que mudou: …
+Cenários para a 6.2: endpoint/entrada → resultado esperado
+Resultado por critério: …
+Faltou: nada   (ou: NOTA-490 <o que ficou>)
+```
+
+**Bloqueio ou Parado** (≤ 5 linhas):
+
+```text
+**Bloqueio — NOTA-483**
+Tipo: decisão humana
+Motivo e contexto para quem não leu a issue; o que está provado;
+ponto de retomada: branch nota-483-… , último commit publicado.
+```
+
+O texto do bloqueio aparece junto da pergunta no Discord. Quando o tipo é `dependência` e não há `blocks` nem `Depende de`, o Maestro extrai as KEYs dos projetos das raias citadas nas linhas que falam de dependência (palavras `depend`, `bloque`, `aguard`, `espera`, `antes d`, `primeiro`) ou, sem nenhuma, do texto inteiro, e as grava em `Depende de`.
+
+**Retomada** (≤ 3 linhas; Maestro ou executor):
+
+```text
+**Retomada — NOTA-483**
+Bloqueio passageiro há 31 min: devolvida à fila (retomada 1/3).
+```
+
+**Decisão** (Maestro):
+
+```text
+**Decisão — NOTA-483**
+Pergunta: Manter o campo antigo por uma versão?
+Opção: Manter o campo por uma versão — o app antigo segue funcionando…
+Resposta de Ana: pode manter. (ou: Escolhida por Ana.)
+```
+
+**Homologação** (Maestro). Textos reais do código, para reconhecer na issue:
+
+| Situação | Texto (início) |
+|---|---|
+| Validador acionado | `Validação acionada: SHA <7> implantado em <ambiente> (<onde>).` e `Validador: <agente>.` |
+| Aprovada | `Validação APROVADA (<validador>). SHA <7>, PR #<n>.` |
+| Sem deploy | `Via rápida: PR #<n> mergeado (<sha7>); a raia não tem deploy (perfil none); 6.2 N/A.` |
+| Devolvida antes do merge | `Devolvida antes do merge: <motivo>` + `Próximo passo: <…>` |
+| Reprovada | `Devolvida: reprovada na validação. <motivo>` + `Próximo passo: <…>` |
+| 2ª reprovação | `Reprovada na validação pela 2ª vez: <motivo>` + `Parada para decisão humana; a esteira não a devolve mais à fila.` |
+| Inconclusiva | `Validação inconclusiva pela 2ª vez: <motivo>` ou `Validação sem veredito: <motivo>` + `Estacionada em Blocked (Tipo de bloqueio: validação inconclusiva)…` |
+| Revalidar | `Revalidação pedida por <quem>: volta a Homologação; o validador é acionado quando a main estiver livre.` |
+
+*Fonte: maestro/validate.py:101-102,285; maestro/lane.py:160-182,215-250; maestro/triage.py:84-99; maestro/deploy.py:84*
+
+**Pergunta do QA** (o único comentário que o bot transforma em botões). Formato exato, de qa.md:
+
+```text
+**Pergunta — NOTA-483**
+<pergunta objetiva, uma só>
+Opções:
+1. <opção curta>
+2. <opção curta>
+```
+
+> Regra: a primeira linha precisa conter `Pergunta —`. A linha `Opções:` vem sozinha. As opções são opcionais, numeradas `1.` ou `1)`, **no máximo 5**, e o bot lê só até a primeira linha não numerada depois delas. Depois da pergunta, o QA não publica outro comentário. A pessoa também pode responder em texto livre.
+>
+> *Fonte: agents/qa.md:70-84; bot/esteira_bot/qa_support.py:99-116*
+
+> Atenção: a pergunta do **executor** não usa `Pergunta — KEY`. Ela vai nos **campos** `Pergunta` e `Opções` (2 a 8 opções, aceitas com marcadores `-`, `*`, `•`, `+`, `1.`, `1)` ou `A)`). São duas pontes diferentes: relato do QA usa comentário (até 5 opções); issue de executor usa campos (até 8).
+>
+> *Fonte: agents/protocolo.md:9,159; maestro/pergunta.py:33,88-93*
+
+**Resposta pelo Discord** que vira comentário: o bot grava, com a chave de uma pessoa, um comentário que começa assim, e o Maestro reconhece o cabeçalho para atribuir a resposta a quem a escreveu:
+
+```text
+**Resposta via Discord (Ana):**
+<texto da resposta>
+
+@esteira-qa
+```
+
+*Fonte: maestro/pergunta.py:166-175; bot/esteira_bot/qa_support.py:126-129*
+
+## 5. Caixa "Precisa de você"
+
+A caixa é o conjunto de **itens** que exigem pessoa. Cada item tem um id estável (`bloqueio:NOTA-483`), um título, um corpo, botões e, às vezes, extras. Aparece no canal `precisa-de-voce` e, quando é de uma issue, também no post dela no fórum `esteira`.
+
+> Regra: o mesmo item é **editado no lugar** enquanto a condição muda e vira resolvido (sem botões, silencioso) quando resolve. Um item sem botão próprio ganha **Ciente**.
+
+*Fonte: docs/contrato.md:865-870; maestro/events.py:155-216*
+
+### 5.1 Tipos de item mais comuns
+
+| Id do item | Título (resumo) | Quando abre | Botões | Fecha quando |
+|---|---|---|---|---|
+| `bloqueio:<KEY>` / `parado:<KEY>` com pergunta | `<KEY> aguarda sua decisão` | `decisão humana` com `Pergunta` e ≥ 2 `Opções` | um por opção, Responder, Manter, Cancelar issue (e Usar o comentário…) | resposta, cancelamento, label some, issue fecha |
+| `bloqueio:<KEY>` / `parado:<KEY>` sem pergunta | `<KEY> precisa de você (Bloqueio\|Parado)` | sem tipo, 2ª reprovação, passageiro/retomadas esgotados, decisão sem opções | Reenfileirar, Responder, Manter, Cancelar issue (e Usar o comentário…) | idem |
+| `bloqueio:<KEY>` inconclusiva | idem | `validação inconclusiva` | **Revalidar** à frente, depois os do bloqueio comum | idem; revalida sozinha após 6 h |
+| `suspenso:<executor>` | `<executor> suspenso por 2 h` | 2 bloqueios passageiros em issues diferentes em 2 h | Liberar | suspensão retirada |
+| `stuck:<KEY>` | `<KEY> parada em In Progress há mais de 4 h` | In Progress sem atualização acima do teto | Reenfileirar, Ciente | a issue anda |
+| `orfa:<KEY>` | `<KEY> delegada sem execução` | delegada em `Todo` sem execução criada | Reenfileirar, Ciente | execução nasce ou a issue volta |
+| `offline:<agente>` | `<agente> offline com trabalho pendente` | agente com trabalho sumiu por mais de 10 min | Ciente | agente volta |
+| `run-zumbi:<id>` | execução pendente há mais de 9 h | passou do maior prazo de papel | Ciente | execução some |
+| `validador-falhou:<KEY>` | `<KEY>: <validador> terminou sem veredito` | execução do validador acabou sem campos | Ciente | item sai da validação |
+| `sem-raia:<KEY>`, `sem-raia-paradas` | `Issue sem raia` | iniciativa de raia ausente | Ciente | issue ganha raia |
+| `esteira-parada:<raia>` | `Esteira <raia> parada: <KEY>` | disjuntor da raia | Retomar, Liberar (e ↩ Devolver ao executor em Terraform) | retomada ou liberação |
+| `fila-parada:<raia>` | `Fila da esteira <raia> parada há mais de 2 h` | fila sem andar | Ciente | a esteira volta a andar |
+| `merge-externo:<raia>:<sha7>` | `Merge por fora na main: <sha7>` | merge que não veio da esteira | Ciente | — |
+| `<raia> main quebrada`, regra da branch, "nada entra na raia" | `[<raia>] <branch> quebrada: …` etc. | CI da main vermelho; ruleset recusa o merge; raia sem vazão por 6 h | Ciente (informativo) | condição some |
+| plano Terraform | `<KEY>: aplicar o plano Terraform?` | plano pronto, aguardando | Aprovar plano, Rejeitar | decisão |
+| `jira-oauth` | `Jira: autorização do MCP da Atlassian quebrada` | refresh token recusado | Ciente | refresh volta a funcionar |
+| orçamento Bifrost | `Orçamento do Bifrost esgotado` | provedor sem orçamento | Liberar agora, Ciente | disjuntor fecha |
+| `itsaplan-versao:major:<v>` | `It's a Plan <v> (versão maior) aguarda aprovação` | atualização maior do It's a Plan | Aprovar atualização, Agora não | decisão |
+| `<KEY> parece duplicata de <KEY2>` | incidente duplicado | guarda de duplicatas não cancela sozinha | Ciente | — |
+| `maestro-erro:<etapa>` | `Maestro: erro repetido na etapa <etapa>` | etapa do tick falha repetidamente | Ciente | — |
+
+*Fonte: maestro/triage.py:238-306; maestro/fila.py:105-120,240-255; maestro/vigias_globais.py:25-175; maestro/watchers.py:66-75,170-175; maestro/lane.py:286-292; maestro/jira_oauth.py:173-182; maestro/breaker.py:66-72; maestro/tf_estado.py:150-158; maestro/incidentes.py:356-366; maestro/tick.py:47; docs/contrato.md:907-911*
+
+> Atenção: existem outros itens menos comuns (deploy da main sem terminar, entrega segurada por merge de pessoa, conferência antecipada falhando, "Um agente repõe X na raia"). Os ids e os botões deles estão em `prepare.py`, `merge_pessoa.py`, `antecipada.py` e `fora_da_raia.py`.
+
+### 5.2 Botões: o que cada um faz
+
+Os botões chegam ao Maestro por `POST /actions` (`action`, `arg`, `by`). O bot manda `by = discord:<id>:<nome>`.
+
+| Botão (rótulo) | `action` | Argumento | O que o Maestro faz | Erros |
+|---|---|---|---|---|
+| (uma opção da pergunta) | `answer` | `KEY:<versão>:<n>` | grava `Resposta humana`, publica `Decisão — KEY`, tira `Bloqueio`/`Parado`, limpa campos do bloqueio, publica `Retomada — KEY` e move para `Todo` na hora | 409 se a issue não está bloqueada ou a versão mudou; 400 se a opção não existe |
+| Responder | `reply` | `KEY:<versão>` | o bot abre um formulário de texto; ao enviar chama `answer` com `text` (até 4000 caracteres) | idem |
+| Usar o comentário como resposta | `use_comment` | `KEY:<versão>:<id do comentário>` | o comentário mais recente de **pessoa**, posterior ao bloqueio, vira a resposta, com a nota `(Comentário de <autor> na issue, usado como resposta por <quem>.)` | 409 se já há comentário mais novo; 400 se vazio |
+| Manter | `keep` | `KEY` | a issue continua bloqueada e o item some até algo mudar (tipo, labels ou novo comentário) | — |
+| Cancelar issue | `cancel_issue` | `KEY` (o bot pede **confirmação** antes) | publica `Decisão — KEY` (`Cancelar a issue`), move para `Canceled`, limpa bloqueio e resolve itens | 409 se já concluída/cancelada ou está na esteira |
+| Reenfileirar | `requeue` | `KEY` | volta à `Todo` sem delegate e sem labels de parada; zera marcas (`manual`, `parked`, `kept`); resolve itens | 409 se concluída/cancelada ou na esteira |
+| Revalidar | `revalidate` | `KEY` | a issue volta a `Homologação` sem labels de bloqueio; o validador é acionado quando a main da raia estiver livre | 409 se concluída ou na esteira |
+| Ciente | `ack` | id do item | resolve o item e o segura fechado enquanto a mesma condição durar (até 24 h) | — |
+| Liberar (executor) | `unsuspend` | `<agente>` | tira a suspensão e apaga os bloqueios contados | 404 se o agente não existe |
+| Retomar | `resume_esteira` | `<raia>` | retoma a esteira da raia; o item `parada` volta à fase em que o disjuntor agiu, com prazos novos | 400 sem raia; 404 raia inativa |
+| Liberar (raia) | `release_esteira` | `<raia>` | esquece o item `parada`; a issue fica onde está para decisão humana; **a pausa continua** | 400 sem raia |
+| ↩ Devolver ao executor | `give_back_tf` | `<raia>` | Terraform: devolve a correção ao executor com o erro e retoma a esteira | 409 se a raia não parou por falha de aplicação |
+| Aprovar plano / Rejeitar | `apply_tf` / `reject_tf` | `KEY` | só **registram o pedido**; o próximo tick executa. Exigem também usuário de `admins` | 409 se não está em `aguardando_apply` ou a esteira está pausada (aplicar) |
+| Liberar agora | `breaker_reset` | — | fecha o disjuntor de orçamento | — |
+| Aprovar atualização / Agora não | `itsaplan_aprovar` / `itsaplan_adiar` | `<versão>` | só registram a decisão; o próximo tick aplica ou fecha o PR | 409 versão diferente, sem pedido, ou já decidido |
+
+*Fonte: maestro/actions.py:298-346,349-465; maestro/pergunta.py:25-31,183-200; maestro/events.py:64-101; docs/contrato.md:871-911,1540*
+
+> Regra: o rótulo **Responder** usa `action = reply`, que o **bot** trata (abre o formulário). O Maestro não tem ação `reply`: recebe `answer` com `text`. Por isso `POST /actions` com `reply` devolve 400 "ação desconhecida".
+>
+> *Fonte: maestro/events.py:83,144; maestro/actions.py:345*
+
+> Regra: o `papel` (`decisor` ou `operador`) só vale em `answer` e `use_comment`. Em qualquer outra ação, 403: "a ação X é só de quem opera a esteira".
+>
+> *Fonte: maestro/actions.py:299-302*
+
+> QA vê: no `precisa-de-voce`, o rodapé "por &lt;pessoa>" aparece até o Maestro editar o item. Não há mensagem efêmera de sucesso.
+
+## 6. Fluxo de decisão
+
+### 6.1 Do bloqueio à resposta
+
+```text
+executor: label Bloqueio + Tipo=decisão humana + Pergunta + Opções (2 a 8)
+   v
+guarda confere campos -> execução termina
+   v
+Maestro estaciona em Blocked (sem delegate), triagem abre o item
+   v
+Discord: #precisa-de-voce + post da issue (+ #decisoes-<produto> se aberta)
+   v
+pessoa: botão / texto / reply / comentário na issue + "Usar como resposta"
+   v
+Maestro: Resposta humana + Decisão — KEY + Retomada — KEY, move para Todo
+   v
+fila delega de novo; o último executor tem preferência (retoma a sessão)
+```
+
+*Fonte: agents/protocolo.md:155-168; docs/contrato.md:871-903*
+
+Detalhes que mudam o comportamento:
+
+| Aspecto | Regra |
+|---|---|
+| **Versão da pergunta** | hash de 8 caracteres (sha256) da pergunta e das opções. Se o agente mudar o texto, o item é editado com botões novos e o clique antigo é recusado (409 "a pergunta mudou depois desta mensagem") |
+| **Onde se responde** | botão de opção, formulário de Responder, reply ao item (qualquer cópia), mensagem digitada no post da issue enquanto ela espera, e, para quem só relata ao QA, mensagem no `qa` que cite a KEY |
+| **Anexos** | anexos da resposta vão para a issue antes e o nome deles entra no texto; mensagem só com anexo não é resposta |
+| **Comentário de pessoa na issue** | o mais recente vai no item (`<nome> comentou na issue: …`) sem mudar a versão, com o botão Usar o comentário como resposta |
+| **Contexto do `Bloqueio — KEY`** | só vale se de agente (não pessoa), publicado até 15 min antes do bloqueio, com `Bloqueio —` ou `Parado —` na 1ª linha |
+| **Pergunta sem 2 opções** | vira o bloqueio comum (sem botões de opção); resposta por texto |
+| **Texto da resposta** | no máximo 4000 caracteres |
+| **Issue não bloqueada** | 409 |
+
+*Fonte: maestro/pergunta.py:25-31,60-69,105-150,183-200; docs/contrato.md:873-880*
+
+### 6.2 Quem responde, por papel
+
+| Papel | Cargo/origem | Pode responder | Limites |
+|---|---|---|---|
+| quem opera a esteira | `maestri-admin` | tudo | — |
+| `decisor` | cargo `decisao-<produto>` | decisão aberta de raia de `decisao.raias`, no `decisoes-<produto>` | só botões que respondem (opções, Responder, comentário); nunca Manter nem Cancelar |
+| `operador` | cargo `esteira-operador` | decisão humana de raia de código, pelo `qa` | **403** em Risco `Alto`, raia Terraform/GitOps ou assunto reservado |
+
+*Fonte: maestro/actions.py:22-26,359-370; docs/contrato.md:881-887; docs/contrato.md:1877-1880*
+
+Assuntos reservados a quem opera a esteira (`OPERATOR_ONLY`, lido **só** na pergunta e nas opções, não no registro do bloqueio): segredo, senha, credencial, token, infisical, secret, permissão, IAM, DNS, acesso (exceto designação como "acesso A", "acesso 2"), firewall, ruleset, bypass, LGPD, dado pessoal, CPF, jurídico, contrato, custo, pagamento, orçamento, segurança, privacidade, destruição e tfstate.
+
+*Fonte: maestro/pergunta.py:35-47*
+
+> Exemplo: uma pergunta "Pode manter o acesso A?" **não** é reservada (a designação "A" é de uma entrada). "Pode liberar o acesso administrativo?" **é** reservada. Para o `operador`, o Maestro responde 403 com o motivo, que o bot mostra no Discord.
+
+> Atenção: a ação do `operador` que recebe 403 não se perde. O bot grava o texto como comentário na issue (chave de pessoa), e o item da decisão o mostra a quem decide.
+>
+> *Fonte: docs/contrato.md:1931-1934*
+
+### 6.3 Política da opção recomendada (decisão automática)
+
+A **primeira** opção de `Opções` é a que o agente recomenda. Se ninguém reagir, a esteira a segue sozinha, **uma vez por issue**.
+
+| Condição | Valor |
+|---|---|
+| Espera mínima | 4 h (`MAESTRO_DECISAO_AUTO_S`; `0` desliga) |
+| Janela | dia útil, 08:00 a 20:00 no fuso local (`MAESTRO_DECISAO_AUTO_JANELA`); o prazo é contado até o primeiro instante útil dentro da janela |
+| Quem registra | `Esteira (política: opção recomendada sem resposta)`, em `Resposta humana` e `Decisão — KEY` |
+| Aviso | `<KEY>: sem resposta no prazo, a esteira seguiu com a opção recomendada: <rótulo>.` no `#resumo` |
+| Texto no item | `Sem resposta até <dd/mm hh:mm>, a esteira segue com a opção recomendada: <rótulo>. Para impedir, responda, escolha outra opção ou clique Manter.` |
+
+**Nunca vale** quando: uma pessoa comentou na issue; Risco `Alto`; raia Terraform; a esteira já seguiu a recomendada uma vez nesta issue; o texto (pergunta, opções ou registro) cita segredo, senha, credencial, token, chave, infisical, secret, acesso (não acessibilidade), permissão, conta, produção, apagar/excluir/deletar, destruição, LGPD, dado pessoal, CPF, jurídico, contrato, custo, pagamento, orçamento, ruleset, bypass, admin, IAM, DNS, firewall, state, privacidade, segurança ou cidadão; ou a pergunta ou a opção recomendada falam em **cancelar**.
+
+Nesses casos o item diz por quê: `Sem decisão automática: <motivo>. A issue espera uma pessoa.`
+
+*Fonte: maestro/autonomia.py:1-30,34-62,66-100,119-135; maestro/config.py:385-386; docs/contrato.md:888-896*
+
+> Regra: uma opção "Cancelar a issue" **entre outras** não impede a decisão automática. Só impede quando é a recomendada (primeira) ou aparece na pergunta. O registro que conta que algo foi cancelado também não impede.
+>
+> *Fonte: maestro/autonomia.py:21-27*
+
+> QA vê: no corpo do item da decisão, a linha com o horário em que a esteira seguirá sozinha. Responder ou clicar **Manter** antes disso é o veto.
+
+### 6.4 Triagem automática por tipo de bloqueio
+
+| `Tipo de bloqueio` | O que o Maestro faz | Chega a uma pessoa quando |
+|---|---|---|
+| `passageiro` | volta à fila depois de **30 min** (`MAESTRO_…`; `passenger_wait_s`), até **3** vezes | na 4ª vez ("agora precisa de uma pessoa") |
+| `dependência` | volta quando todas as bloqueadoras (`blocks` do mesmo projeto e KEYs de `Depende de`, lidas a cada 2 min) estão em `Done`/`Canceled` | sem nenhuma bloqueadora cadastrada, ou KEY inexistente |
+| `decisão humana` com `Pergunta` | abre o item de decisão | sempre |
+| `decisão humana` sem pergunta, sem tipo, retomadas esgotadas | abre o item de bloqueio comum | sempre |
+| `validação inconclusiva` | item com **Revalidar** à frente | depois de 6 h sem resposta nem Manter, revalida sozinha (uma vez); `MAESTRO_INCONCLUSIVA_REVALIDAR_S`, `0` desliga |
+
+Pessoa que arrasta a issue para `Todo` no It's a Plan **desbloqueia**: o Maestro tira `Bloqueio`/`Parado`, limpa os campos, publica `Retomada — KEY` e resolve o item. A fila pausada (`queue_paused`) abre e atualiza itens, mas passageiro vencido e dependência pronta só voltam na retomada.
+
+*Fonte: maestro/triage.py:166-198; maestro/config.py:374-388; docs/contrato.md:843-854*
+
+## 7. Jira
+
+### 7.1 Visão
+
+O **Jira é a fonte de verdade institucional**; o It's a Plan é o mecanismo interno. O fluxo tem duas mãos, e cada uma é feita por uma peça diferente.
+
+| Mão | Quem faz | Como |
+|---|---|---|
+| **Entrada** (Jira → It's a Plan) | agente `esteira-jira` | consulta o Jira por JQL e cria a issue no `Backlog` da raia |
+| **Volta** (It's a Plan → Jira) | **Maestro** | comentário (e, se configurado, transição) no ticket, por eventos |
+
+Os dois usam o **MCP remoto da Atlassian v2** (`https://mcp.atlassian.com/v2/mcp?tools=all`), com **OAuth** em `auth.atlassian.com`. A organização não permite token de API. O Maestro guarda a autorização e renova o access token; nenhum pod de agente recebe o token (o broker injeta o `Authorization`).
+
+*Fonte: docs/contrato.md:26-31; maestro/jira.py:31; maestro/jira_oauth.py:1-12*
+
+### 7.2 Entrada: como funciona
+
+O agendamento `Entrada do Jira` (agente `esteira-jira`, projeto `DEV`) roda em dias úteis. O cron fica em **UTC**: `0 10,12,14,16,18,20,22 * * 1-5`, ou seja, 07h, 09h, 11h, 13h, 15h, 17h e 19h no horário de Brasília.
+
+| Etapa | O que o agente faz |
+|---|---|
+| 1 | Lê `jira.json` e `raias.json`; resolve por nome a coluna `Backlog`, a label `Jira`, o campo `Jira` e a iniciativa de cada raia mapeada |
+| 2 | Monta o JQL: `project in (<chaves de projeto do Jira mapeadas>) AND (<jql base sem ORDER BY>) ORDER BY <ordenação>` e pagina até o fim |
+| 3 | Para cada candidata, em ordem: **dedupe** (já existe contraparte na mesma raia, olhando campo `Jira` e a descrição) |
+| 4 | Julga pelos `criterios`, lendo o ticket inteiro (`view: "full"`) e os links remotos |
+| 5 | Escolhe a raia: as raias cuja lista contém o projeto do Jira; se mais de uma, a que o texto indica; **raia ambígua fica de fora** |
+| 6 | Procura PR mergeado que cite a chave do Jira: se achar, "já resolvida no código" e fica de fora |
+| 7 | Cria a issue no `Backlog` do projeto da raia, na iniciativa dela, **sem delegate e nunca em `Todo`**, label `Jira`, com `Origem`, `Contexto`, `Critérios de aceite`, `Onde` e `Links` |
+| 8 | Grava o campo `Jira` (URL do ticket) |
+| 9 | Comenta no ticket: `Esta issue entrou na esteira de desenvolvimento da IPLAN: <link da issue>.` |
+
+*Fonte: config/itsaplan/agendamentos/jira.json; agents/jira.md:5-50; docs/contrato.md:26-31*
+
+**Filtros em `config/jira.json`:**
+
+| Chave | Valor atual | Função |
+|---|---|---|
+| `url` | `https://iplanrio-pcrj.atlassian.net` | site do Jira; também é o `cloudId` das chamadas |
+| `jql` | `(project != PREF OR component = "PRAIA") AND statusCategory = "To Do" AND updated >= -90d ORDER BY priority DESC, created ASC` | consulta base: só o que está em "To Do" na categoria de status, atualizado nos últimos 90 dias; do `PREF`, só o componente `PRAIA` |
+| `criterios` | 5 itens | régua de seleção (abaixo) |
+| `raias` | `{<id da raia>: [<projetos do Jira>]}` | quais projetos do Jira alimentam cada raia |
+
+Os 5 critérios (a issue precisa atender **todos**):
+
+1. descreve mudança de código, manifesto ou configuração num repositório de raia ativa;
+2. o resultado esperado é verificável (critério de aceite explícito ou dedutível sem ambiguidade);
+3. não depende de decisão de negócio, acesso, compra ou contratação pendente;
+4. ainda não está resolvida no código (nenhum PR mergeado nem commit cita a chave nem corrige);
+5. ainda não existe issue no It's a Plan com o mesmo campo `Jira` na mesma raia.
+
+*Fonte: config/jira.json:1-10*
+
+**Mapeamento relevante ao Nota Carioca:** `"nota-carioca-v2": ["NFSE"]`. Os tickets do projeto Jira `NFSE` entram no `Backlog` do projeto `NOTA`, na iniciativa `Nota Carioca v2`. Outras raias de código (por exemplo `go-api`, `superapp`) alimentam-se de `INFRAVPIA` e `PREF`; a `sisgen-v2` **não está no mapa**, por decisão do responsável.
+
+*Fonte: config/jira.json:173-175; docs/contrato.md:169-172*
+
+> Regra: a mesma mudança em mais de uma raia vira **uma issue por raia**, cada uma só com a parte dela e todas com o mesmo campo `Jira`.
+>
+> *Fonte: agents/jira.md:30*
+
+> Regra: se o texto do ticket cita um repositório da organização `prefeitura-rio` que **não tem raia**, o ticket não vira issue nem é descartado: o agente cria ou atualiza a `Nova raia: <owner>/<repo>` no `OPS` com a linha `Jira: <CHAVE>`. Quando a raia existe, o ticket entra pelo caminho normal.
+>
+> *Fonte: agents/jira.md:30; agents/protocolo.md:25-39*
+
+**Prioridade herdada do Jira:**
+
+| Prioridade no Jira | Prioridade no It's a Plan |
+|---|---|
+| Highest, Blocker | `urgent` |
+| High | `high` |
+| Medium, sem prioridade | `medium` |
+| Low, Lowest | `low` |
+
+*Fonte: agents/jira.md:36*
+
+A resposta final do agente vai ao canal `jira` do Discord, com no máximo 1800 caracteres, neste formato:
+
+```text
+Entrada do Jira — 2026-12-10
+Entraram (2): NOTA-80 <- NFSE-123 [Nota Carioca v2] <título>; ...
+Já na esteira (1): NFSE-90 (NOTA-41); ...
+Ficaram de fora (3): NFSE-77 (depende de decisão de negócio); ...
+Esperando raia (0): ...
+Para a próxima rodada (0): ...
+```
+
+> Atenção: na primeira linha de falha o agente escreve `FALHA: <ferramenta e erro>` (por exemplo, MCP do Jira fora ou autorização quebrada).
+>
+> *Fonte: agents/jira.md:54-67*
+
+### 7.3 Volta: o Maestro comenta no ticket
+
+Só a issue com o campo `Jira` preenchido (URL com a chave do ticket) recebe a volta. A chave é extraída da URL (`.../browse/NFSE-123`).
+
+| Evento | Quando | Texto do comentário (início) | Discriminador (chave de dedupe) |
+|---|---|---|---|
+| `inicio` | issue delegada a um executor | `Esteira IPLAN: <KEY> foi delegada a <executor> e a implementação começou.` + link | `status_since` da issue |
+| `merge` | PR mergeado na branch da raia | `Esteira IPLAN: o PR #<n> de <KEY> foi mergeado na <branch> (commit <sha7>).` + link do PR | SHA do merge |
+| `done` | issue vai a `Done` | `Esteira IPLAN: <KEY> concluída.` + 1ª linha do texto da homologação + `PR: <url> (<sha7>)` | SHA do merge ou PR |
+| `done` (já resolvida) | executor levou a `Done` sem PR | `Concluída na esteira da IPLAN sem mudança nova: a correção já estava na branch principal da raia. Evidência e detalhes: <link>` | `ja-resolvida` |
+| `devolucao` | issue devolvida ao executor, a integrador, ou 2ª reprovação | `Esteira IPLAN: <KEY> devolvida <ao executor \| para integrar a branch da raia \| para decisão humana>: <motivo>` + link | rodada da devolução |
+| `decisao` | issue em `Blocked` com `decisão humana`, com pergunta, **e item da decisão aberto na caixa na mesma versão** | `A esteira parou a <KEY> esperando uma decisão: <pergunta cortada em 300 caracteres>.` + onde responder + link | versão da pergunta |
+
+*Fonte: maestro/jira.py:99-112; maestro/fila.py:322-323; maestro/prepare.py:336-337; maestro/lane.py:182,221-222; maestro/resolvida.py:25-27,95; maestro/jira_decisao.py:24-79*
+
+Para o comentário de decisão, o Maestro diz onde responder:
+
+| Condição | Texto |
+|---|---|
+| a raia está em `projetosOps` (`OPS`), ou o papel `operador` seria recusado (Risco Alto, Terraform, GitOps ou assunto reservado) | `No Discord, quem opera a esteira responde no post da issue.` |
+| caso contrário (raia de código, pergunta aberta) | `No Discord, dá para responder no canal qa, numa mensagem que cite a <KEY>, ou no post da issue.` |
+
+*Fonte: maestro/jira_decisao.py:73-79*
+
+**Formato do comentário:** cada linha do texto vira um parágrafo (linha em branco entre elas); o MCP converte o Markdown para o Jira. Cada comentário é **novo**: o Maestro nunca edita um comentário existente.
+
+*Fonte: maestro/jira.py:57-59,79-80*
+
+**Garantias de entrega:**
+
+| Situação | O que acontece |
+|---|---|
+| mesmo evento repetido | idempotente: a chave `jira:<id>:<evento>:<disc>:<comment\|transition>` é reservada no banco **antes** de falar com o Jira |
+| falha que **com certeza** não aplicou (recusa 4xx/429, conexão que nem abriu, autorização OAuth quebrada) | libera a chave e entra na fila `jira_pending`, reprocessada a cada tick, respeitando `Retry-After`; até 200 entradas; descarta o que passa de 24 h; no máximo 20 por tick |
+| falha que **pode** ter aplicado (erro da ferramenta, 5xx, timeout, conexão caída) | **não repete**: a chave fica e o aviso se perde, para não duplicar |
+| Jira fora do ar | **nunca trava a esteira** |
+| chave de dedupe | vale 30 dias; com a mesma pergunta parada há mais que isso, a issue ganha o aviso de novo |
+
+*Fonte: maestro/jira.py:1-12,119-177; maestro/jira_decisao.py:9-12*
+
+### 7.4 Quando o Maestro **não** comenta no Jira
+
+O Maestro só devolve ao Jira quando **todas** estas condições valem (`notify` é um no-op caso contrário):
+
+1. o Maestro tem o cliente do Jira configurado (URL em `config/jira.json`);
+2. a raia está ativa (o contexto tem raia);
+3. o projeto da issue tem o campo `Jira`;
+4. o campo `Jira` da issue tem uma chave válida;
+5. a raia tem `jira.comentar = true` **ou** uma transição configurada para o evento.
+
+`jira.comentar` vem de `raias.json` (padrão `true`). A `nota-carioca-v2` declara:
+
+```json
+"jira": {"comentar": false, "transicoes": {}}
+```
+
+> Atenção: **na raia Nota Carioca v2, o Maestro não comenta no ticket do Jira** (`comentar: false`, sem transições). Os eventos `inicio`, `merge`, `done`, `devolucao` e `decisao` **não** saem para o NFSE. O que continua saindo é o comentário de **entrada** (`Esta issue entrou na esteira…`), que é do agente `esteira-jira`, não do Maestro.
+>
+> O contrato (§3.1) afirma que a raia de código "fora do mapa" de `jira.json` não usa o Jira e declara `comentar: false`, citando só a `sisgen-v2`. A `nota-carioca-v2` está **dentro** do mapa (`NFSE`) mas também tem `comentar: false`. O efeito é: tickets NFSE entram, mas nada volta a eles do Maestro.
+>
+> *Fonte: config/raias.json (entrada `nota-carioca-v2`, bloco `jira`); config/jira.json:173-175; maestro/jira.py:99-112; maestro/config.py:140,181; docs/contrato.md:169-172*
+
+**Transições opcionais:** `jira.transicoes` mapeia evento para nome de transição, por exemplo `{"inicio": "Em andamento", "done": "Concluído"}`. O Maestro lista as transições oferecidas (`listJiraIssueTransitions`) e executa a de nome igual (sem diferenciar maiúsculas) ou que leve a um status com esse nome (`transitionJiraIssue`). Se o Jira não a oferece naquele momento, o Maestro a ignora e registra no log.
+
+*Fonte: maestro/jira.py:82-96,134-136*
+
+**Autorização OAuth quebrada.** O servidor rotaciona o refresh token a cada uso; o Maestro guarda o atual no banco (kv `jira_oauth`) e só volta à semente `JIRA_OAUTH_REFRESH_TOKEN` quando ela muda. Refresh recusado (400, 401, `invalid_grant`, `unauthorized_client`) marca a autorização como **quebrada** e abre o item `jira-oauth` na caixa. Até alguém reautorizar, a volta ao Jira e a entrada diária esperam. O item fecha sozinho no primeiro refresh que der certo. Erro de rede, timeout ou 5xx é transitório. Os agentes nunca veem o token; o broker o pede ao Maestro (`GET /jira/token`).
+
+*Fonte: maestro/jira_oauth.py:1-12,100-170; maestro/api.py:156-165*
+
+> QA vê: no ticket do Jira, o primeiro comentário "Esta issue entrou na esteira de desenvolvimento da IPLAN: &lt;link>" (campo `Jira` da issue + label `Jira`). Se o Jira não receber mais nada depois disso, é `comentar: false`, não falha.
+
+## 8. API do Maestro e webhook
+
+Endereço interno: `http://esteira-maestro.esteira.svc.cluster.local:8080`. Autenticação `Authorization: Bearer <token da API>` em tudo, **menos** `GET /health` e o webhook (esse é assinado). Erro devolve 4xx/5xx com `{"error": "…"}`; **nunca** 200 com erro. Os pods de agente **não alcançam** esta API (NetworkPolicy).
+
+*Fonte: docs/contrato.md:1522-1526; maestro/api.py:228-233,252-263; docs/contrato.md:1743*
+
+### 8.1 Rotas
+
+| Método e rota | Função | Quem chama |
+|---|---|---|
+| `GET /health` | `{ok, tick_at, tick_age_s, errors, tick_running_s, stage, stage_age_s, version}`. `ok` = último tick completo há menos de `max(3 × intervalo, 120 s)` e sem erro de board | probes do Kubernetes, bot, operador |
+| `GET /status`, `GET /status.md` | estado estruturado / Markdown do Discord (≤ 1900 caracteres) | bot (`/status`), CLI |
+| `GET /raias` | raias, com o produto, e o estado de cada uma | bot, CLI |
+| `POST /control` | `{action: pause\|resume, scope: queue\|esteira\|all, raia?, by, reason?}` pausa ou retoma | bot (`/pausar`, `/retomar`), CLI |
+| `POST /esteira/release` | `{raia, by}` esquece o item `parada` da raia | bot (`/liberar`), CLI |
+| `POST /executors/<agente>` | `{action: pause\|resume\|unsuspend, by}` controla executor, integrador ou validador | bot (`/executores`), CLI |
+| `POST /issues/<KEY>/enqueue` | volta a issue para `Todo` | bot (`/enfileirar`), CLI |
+| `POST /issues/<KEY>/delegate` | `{executor?}`; sem nome, o primeiro livre | bot (`/delegar`), CLI |
+| `POST /issues/<KEY>/undelegate` | tira o delegate e marca como manual (a fila não a delega sozinha) | bot (`/desdelegar`), CLI |
+| `POST /issues/<KEY>/cancel` | move para `Canceled` com `Decisão — KEY` | bot, CLI |
+| `POST /issues/<KEY>/answer` | `{text, by, version?, choice?, papel?}` resposta a issue bloqueada | bot (Discord, `qa`) |
+| `POST /actions` | `{action, arg, by, text?, papel?}` todos os botões da caixa (seção 5.2) | bot |
+| `POST /drain`, `DELETE /drain`, `GET /drain` | drenagem: a fila e a esteira não começam nada novo; `GET` → `{draining, until, by, idle, reasons[]}` | bot (`/drenar`, `/fim_drenagem`), dispatcher (só lê `draining`) |
+| `GET /breaker`, `POST /breaker` | disjuntor `{agent, kind: provedor\|orcamento, provider?, ok, reason?, by}` → `{open, until, kind, provider, failures, reason}` | dispatcher e CLI reportam; broker lê |
+| `GET /events?after=<id>&limit=<n>` | outbox em ordem: `{events:[…], last_id}` (limit 1 a 500, padrão 100) | **bot** (consumo contínuo) |
+| `POST /events` | `{kind, severity, issue?, dedupe?, payload}`; só os kinds de ops | jobs de ops (relatório, orçamento), dispatcher |
+| `GET /jira/token?min=<s>` | access token OAuth da Atlassian, válido por pelo menos `min` s (padrão 300, máximo 3000) → `{access_token, expires_at}`; 503 `{error}` se a autorização quebrou | **só o broker** |
+| `GET /metrics?since=<epoch>` | lead time por fase, devoluções, reverts e esperas por causa, por raia; `runs` = execuções de agente terminadas no período | bot (`/budget`), relatório diário, CLI |
+| `POST /hooks/itsaplan` | webhook do It's a Plan (seção 8.3) | **It's a Plan** |
+
+*Fonte: maestro/api.py:168-187; docs/contrato.md:1528-1545; maestro/client.py:55-132; runner/lib/maestro.mjs:11-18; bot/esteira_bot/events.py:64*
+
+**Códigos de resposta:**
+
+| Código | Quando |
+|---|---|
+| 200 | sucesso |
+| 400 | corpo inválido, parâmetro ausente, ação desconhecida, evento de ops inválido |
+| 401 | sem `Authorization: Bearer` válido (e `WWW-Authenticate: Bearer`); no webhook, assinatura inválida |
+| 403 | `papel` incompatível com a ação |
+| 404 | rota, raia ou issue desconhecida |
+| 405 | método errado (a resposta lista os métodos permitidos) |
+| 409 | estado incompatível (issue não bloqueada, versão da pergunta mudou, issue na esteira) |
+| 413 | corpo maior que 1 MiB |
+| 502 | dependência indisponível (It's a Plan, GitHub, cluster, Jira) |
+| 503 | token da API indisponível; custódia OAuth do Jira indisponível |
+| 500 | erro interno (a fronteira nunca fecha sem resposta) |
+
+*Fonte: maestro/api.py:33,200-212,252-287*
+
+> Regra: o campo `by` registra o ator na linha `action` do histórico. Formatos: `discord:<user_id>:<nome>`, `dispatcher`, `ops:<job>`. Sem `by`, vale `api`.
+>
+> *Fonte: docs/contrato.md:1526; maestro/api.py:47-48; maestro/actions.py:34-36*
+
+### 8.2 Quem é quem
+
+| Peça | O que faz com a API |
+|---|---|
+| **Bot do Discord** | chama `/status`, `/actions`, `/issues/*`, `/control`, etc. a pedido de pessoas; **lê** `/events` em loop com cursor próprio |
+| **CLI do Maestro** (`maestro/cli.py`) | os mesmos comandos, no terminal do operador |
+| **Dispatcher** | cria Jobs de agente; lê `/drain` e `/breaker` e **reporta** desfecho de Job ao `/breaker` |
+| **Broker** (dentro dos Jobs) | pede `GET /jira/token` e repassa o MCP da Atlassian aos papéis `executor`, `jira` e `qa` |
+| **Jobs de ops** (`ops/`) | publicam `ops.report` e `incident.*` por `POST /events` com `dedupe` |
+
+*Fonte: runner/lib/maestro.mjs:11-18; ops/common.py:129-140; maestro/cli.py:33-70; docs/contrato.md:1705-1710*
+
+### 8.3 Webhook do It's a Plan
+
+O It's a Plan avisa o Maestro, por `POST /hooks/itsaplan`, que algo mudou. **O webhook só acorda o laço; ele nunca decide.** O estado vem sempre da leitura do quadro e das execuções, então um evento perdido não quebra nada: o intervalo (20 s por padrão) continua valendo.
+
+| Aspecto | Valor |
+|---|---|
+| Eventos assinados | `issue.created`, `issue.updated`, `issue.assigned`, `issue.state_changed`, `issue.label_changed`, `issue.link_changed`, `comment.created`, `agent_run.finished` |
+| Assinatura | cabeçalho `X-Itsaplan-Signature: t=<epoch>,v1=<hex>` = HMAC-SHA256(segredo, `"<epoch>.<corpo>"`); diferença máxima de **300 s** do relógio; comparação em tempo constante |
+| Autenticação | **não** usa o token da API; só a assinatura. Aceita qualquer um dos segredos guardados (um por projeto) |
+| Tamanho | corpo > 0 e ≤ 1 MiB |
+| Resposta | `200 {"ok": true}`; assinatura inválida 401; corpo ausente/grande 400; não-JSON 400 |
+| Efeito | esquece as leituras em cache da issue e acorda o tick (mínimo de 3 s entre ticks); coloca o fim de execução numa fila em memória |
+| Issue do evento | `data.id` em evento de issue; `data.issueId` em evento de comentário ou de execução (num `AgentRun`, `data.id` é o id do run) |
+| `agent_run.finished` | dispara em sucesso, falha, cancelamento e quando o servidor desiste sem relato; **nunca nas retentativas**. Traz id do run, status (`success`/`failed`/`canceled`), agente, `issueId`/`issueIdentifier` (vazios em execução de agendamento), `error` (a linha `RESULTADO …` da guarda), tentativas, tokens e horários; **nunca a saída** |
+| Entrega pelo It's a Plan | 10 s de prazo, 8 tentativas; o It's a Plan **desativa o webhook após 20 falhas seguidas** |
+| Cadastro | com `MAESTRO_HOOK_URL`, o Maestro cadastra ou confere, **uma vez por hora**, o webhook de cada projeto das raias; guarda o segredo em arquivo (0600). Sem a URL, só o intervalo |
+| Reativação | webhook desativado ou sem algum evento é corrigido, com **um** `notice` no `#resumo` (marca `hook_reativado:<projeto>` evita repetir a cada hora) |
+| Rotação do segredo | uma vez por projeto (marca `<projeto>.rotated`); exige It's a Plan ≥ 1.10.0 (antes, 404) |
+
+*Fonte: maestro/hook.py:1-37,43-110,170-210; maestro/api.py:235-250; docs/contrato.md:1541,1547-1574*
+
+> Regra: o tick **absorve** o aviso na etapa `execucoes`: grava uma linha `run_finished` no histórico (agente, estado, gatilho, tentativas, tokens, duração, espera na fila, motivo curto, raia), contando uma vez cada run mesmo com entrega repetida (janela de 24 h), e marca a (issue, agente) como "terminou pelo webhook" por 1 h. Isso acorda a fila para tratar uma falha **sem esperar o minuto de assentamento**; a decisão continua sendo a leitura das execuções da issue.
+>
+> *Fonte: docs/contrato.md:1560-1564; maestro/store.py:222-229*
+
+> QA vê: se o Maestro parece lento em reagir a comentários e movimentos de card, o webhook pode estar desativado; o resumo avisa ("O webhook do It's a Plan do projeto … foi reativado").
+
+## 9. Eventos do outbox
+
+O outbox é o barramento único entre Maestro e Discord. Cada evento é `{id, at, kind, issue, severity, payload}`, com `severity ∈ {action, info, digest}`. Retenção de **14 dias**. O `dedupe` é uma chave única: repetir não duplica. O Maestro grava o evento **na mesma transação** da mudança de estado, de modo que uma queda nunca deixa um sem o outro.
+
+### 9.1 Catálogo
+
+| kind | Quem emite | Quando | Payload (resumo) | Quem consome / destino |
+|---|---|---|---|---|
+| `card` | Maestro | toda mudança relevante de uma issue na esteira | `{key, project, produto:{id,nome}, raia:{id,nome}, title, url, phase, phase_label, executor, validator, pr, pr_url, sha, risk, steps:[{at,text}], final}` | bot → post do fórum `esteira`: o card no topo é editado; cada etapa nova vira mensagem; tag da fase |
+| `inbox.open` | Maestro | abre um item da caixa | `{id, title, body, buttons:[{label, action, arg, confirm?}], answer?:{key,version}, decision?:{question, options, version, produto, aberta}, reemit?}` | bot → `precisa-de-voce` (menciona `@esteira-plantao`, **menos** com `reemit`) e o post da issue |
+| `inbox.update` | Maestro | corpo, botões ou extras mudaram | `{id, body?, buttons?, answer?, decision?}` | bot edita todas as cópias; botões e extras só se mudaram |
+| `inbox.resolved` | Maestro | condição acabou, resposta, ciente, cancelamento | `{id, body?, resolution}` | bot edita as cópias: marca como resolvido, sem botões, silencioso |
+| `digest` | Maestro | 09h e 21h | `{text}` | `resumo`, silencioso |
+| `notice` | Maestro | avisos: pausa/retomada, decisão automática, webhook reativado, atualização do It's a Plan | `{text}` | `resumo`, silencioso |
+| `incident.open` / `incident.update` / `incident.resolved` | ops, dispatcher, bot, Maestro (saúde das raias) | uma causa por incidente | `{id, title, body, parent?}` | `incidentes`: 1 mensagem por causa, editada; menciona o plantão na abertura |
+| `ops.report` | ops | relatório diário (09:05), orçamento | `{text, silent}`; o de orçamento traz `budget` com percentuais | `status` |
+| `agent.notice` | dispatcher, ops | execuções, falhas, versões, trocas de modelo | `{text}` | `agentes` |
+| `jira.digest` | ops | resumo da entrada do Jira | `{text}` | `jira` |
+
+*Fonte: docs/contrato.md:1576-1592; maestro/events.py:104-224; maestro/events.py:226-286; bot/esteira_bot/events.py:30-31,154-158*
+
+**`POST /events`:** aceita só os kinds de ops (`incident.open`, `incident.update`, `incident.resolved`, `ops.report`, `agent.notice`, `jira.digest`). Validações:
+
+| Campo | Regra |
+|---|---|
+| `kind` | um dos seis acima |
+| `severity` | `action`, `info` ou `digest`; padrão `action` para `incident.open`, `info` nos demais |
+| `payload` | objeto JSON |
+| `ops.report`, `agent.notice`, `jira.digest` | `payload.text` obrigatório, não vazio, até 20.000 caracteres; `silent` (opcional) booleano |
+| `incident.*` | `payload.id` obrigatório (até 200); `title` obrigatório em `incident.open` (até 300); `incident.update` exige `title` ou `body`; `parent` opcional |
+| `issue`, `dedupe` | texto de 1 a 200 caracteres |
+| Resposta | `{ok, id, duplicate}`; `duplicate: true` quando o `dedupe` já existia |
+
+*Fonte: maestro/events.py:226-286; maestro/api.py:136-141*
+
+**Resumo das 09h e 21h** (`digest`): abre com **Decisões esperando resposta (N)**, as issues paradas com `decisão humana`, da mais antiga para a mais nova. Cada linha traz a KEY, a idade, quem decide e a pergunta (campo `Pergunta`, até 120 caracteres; sem ele, o título). "Quem decide" são as pessoas do projeto mencionadas (`@usuario`) no `Bloqueio — KEY` ou `Parado — KEY` mais recente de um agente; **sem menção, a linha diz "sem indicação"**. Máximo de 15 linhas, depois `… e mais N`. Depois vêm **Outras paradas/bloqueadas (N)** e, por raia, a fila em `Todo`, o que está em andamento e o que aguarda homologação. O bot divide em mensagens de até 2000 caracteres.
+
+*Fonte: docs/contrato.md:1594-1602; maestro/config.py:443*
+
+**Re-emissão única da convergência.** Na primeira partida de uma versão nova, o Maestro reemite o estado vivo uma vez só: um `card` de cada card que não é final e um `inbox.open` com `reemit: true` de cada item aberto. O bot não menciona o plantão por `reemit`. A marca `reemitido:convergencia` é gravada na mesma transação.
+
+*Fonte: docs/contrato.md:1608-1615; maestro/reemit.py*
+
+**Resultados que não passam pelo outbox:** o bot lê direto as execuções terminadas dos agendamentos no It's a Plan: `esteira-qa` → `qa-rodadas`; `esteira-jira` → `#jira`; `esteira-pentest` → `pentest`; `esteira-curador` → `#curadoria`; `esteira-sentinela` → `#incidentes` quando a primeira linha começa por `ALERTA` (senão `#agentes`, silencioso); execução **falha** de qualquer agente → `#agentes`. As releases são acompanhadas pelo campo `Release`.
+
+*Fonte: docs/contrato.md:1617-1620*
+
+> Atenção: a rodada do QA **pedida sob demanda** pelo Maestro (`trigger: api`) **não** vai ao `qa-rodadas`: o bot lê só as execuções dos agendamentos. O resultado fica no caderno do QA e na execução, no It's a Plan.
+>
+> *Fonte: docs/contrato.md:1923*
+
+> QA vê: o nome do kind não aparece no Discord; o que se vê é o card, o item da caixa, o aviso no `resumo` ou o incidente. Para auditar o que foi emitido, `GET /events` (com token) ou o comando `events` da CLI.
+
+## 10. Sincronização do It's a Plan com a configuração
+
+O CronJob `esteira-itsaplan-sync` roda `python3 -m ops.itsaplan_sync` **a cada 15 minutos** (`*/15 * * * *`, política `Forbid`: não sobrepõe execuções). É **idempotente** e **nunca apaga nada**. Com `--dry-run` só lê e mostra o que escreveria. Sai com código 1 se houve erro e 2 se faltou configuração.
+
+| O que o sync garante | Regra |
+|---|---|
+| **Projetos** | só alinha o que existe. **Nunca cria projeto** (projeto ausente é erro). `DEV` vira "Desenvolvimento" e `OPS` "Operação e Infraestrutura"; outras chaves não são renomeadas |
+| **Colunas** | cria as que faltam; corrige o `stateType` de coluna existente com tipo diferente |
+| **Labels** | cria as que faltam |
+| **Campos tipados** | cria os que faltam; acrescenta opções que faltam aos campos select (as existentes ficam); campo existente com **tipo diferente é erro** (trocar tipo apaga valores: ajuste manual) |
+| **Campos com `projetos`** | só nos projetos que citam (hoje `Domínio` em `NOTA` e `SISG`); `projetos` inválido **aborta o sync** |
+| **Iniciativas** | uma por raia ativa no projeto dela (título = `nome`, descrição = `descricao`); `QA contínuo` em todos os projetos; `Curadoria` e `Releases` só no `DEV`. Iniciativa existente só tem a **descrição** acertada, nunca o status |
+| **Agentes** | por agente que já existe no time: instruções (conteúdo do arquivo), nome, gatilhos (`delegacao` → `triggerOnAssign`, `mencao` → `triggerOnMention`; ausente = desligado), atraso de delegação (`delegationDelaySec`, só no QA: 180 s) e projetos (**só acrescenta**, nunca desanexa) |
+| **Agentes que faltam** | só com `--criar-agentes`, manualmente; a chave aparece **uma única vez** no terminal do operador, para gravar no Infisical |
+| **Agendamentos** | `config/itsaplan/agendamentos/*.json`: cria se falta; se existe, atualiza `agentId`, `cron` e `prompt`. O `status` do arquivo vale **só na criação**: pausar e retomar depois (`/qa_pausar`, interface) não é desfeito pelo sync |
+| **Nome do agendamento** | é a chave e tem de ser único no projeto; o bot reconhece a raia pelo nome ou prompt |
+
+*Fonte: ops/itsaplan_sync.py:1-50,100-130; ops/sync_projeto.py:1-100; ops/sync_agentes.py:1-134; ops/sync_agendamentos.py:1-78; deploy/cronjobs.yaml:14-16; docs/contrato.md:665-672*
+
+**Agentes declarados** (`config/itsaplan/agentes.json`), todos `kind: external`:
+
+| Agente | Quantidade | Papel | Gatilhos | Projetos |
+|---|---|---|---|---|
+| `esteira-executor-1..24` | 24 | `executor` | delegação | todos os de raias |
+| `esteira-validador-1..24` | 24 | `validador` | delegação | idem |
+| `esteira-integrador-1..6` | 6 | `integrador` | delegação | idem |
+| `esteira-qa` | 1 | `qa` | delegação e menção; atraso de delegação 180 s | idem |
+| `esteira-curador` | 1 | `curador` | nenhum (só agendamento) | idem |
+| `esteira-jira` | 1 | `jira` | nenhum (só agendamento) | idem |
+| `esteira-sentinela` | 1 | `sentinela` | delegação e menção | `OPS` e raias |
+| `esteira-pentest` | 1 | `pentest` | delegação e menção | `OPS` e raias |
+| `esteira-revisor-prs` | 1 | `revisor-prs` | nenhum | `OPS` |
+| `esteira-release` | 1 | `release` | delegação e menção | `DEV` |
+
+*Fonte: config/itsaplan/agentes.json; ops/sync_agentes.py:15-40*
+
+**Agendamentos relevantes ao Nota Carioca** (cron em UTC, como o sync grava):
+
+| Agendamento | Agente | Cron (UTC) | Equivale (Brasília) | Status inicial |
+|---|---|---|---|---|
+| QA contínuo: Nota Carioca v2 | `esteira-qa` | `0 2,8,23 * * *` | 20:00, 23:00 e 05:00, todo dia | `active` |
+| Curadoria do backlog: Nota Carioca v2 | `esteira-curador` | `30 10 * * *` | 07:30, todo dia | `active` |
+| Entrada do Jira | `esteira-jira` | `0 10,12,14,16,18,20,22 * * 1-5` | 07h às 19h, de 2 em 2 h, dias úteis | `active` |
+| Sentinela | `esteira-sentinela` | `*/30 * * * *` | a cada 30 min | `active` |
+| Pentest autônomo | `esteira-pentest` | `0 4 * * *` | 01:00 | `active` |
+| Revisão de PRs | `esteira-revisor-prs` | `0 15,18,21 * * 1-5` | 12h, 15h e 18h, dias úteis | `active` |
+
+*Fonte: config/itsaplan/agendamentos/qa-nota-carioca-v2.json; curadoria-nota-carioca-v2.json; jira.json; sentinela.json; pentest.json; revisor-prs.json*
+
+**QA sob demanda.** Além do cron, quando a fila elegível da raia cai abaixo do mínimo (na `nota-carioca-v2`, `qa.minimo = 10`) e passou o intervalo (`intervaloMin = 120` minutos desde a última rodada), o Maestro pede uma rodada extra do agente, com `POST /projects/<KEY>/ai-agents/<id>/run` e um cabeçalho com a fila medida. Não pede com a fila ou a esteira pausada, drenagem, disjuntor aberto, agendamento pausado, ou rodada da raia já na fila ou em andamento.
+
+*Fonte: docs/contrato.md:811-842; config/raias.json (entrada `nota-carioca-v2`, bloco `qa`)*
+
+**Limites de concorrência da raia** (`nota-carioca-v2`): `executoresMax = 4` (no máximo 4 issues nas mãos de executores) e `dominioMax = 3` (no máximo 3 issues em andamento por domínio). O trem de merge tem `max: 8`, `profundidade: 3`, `especulativo: 1`.
+
+*Fonte: config/raias.json (entrada `nota-carioca-v2`)*
+
+> Regra: o campo `Domínio` faz parte do que o Maestro mede. Uma issue sem `Domínio`, ou `transversal`, **não é barrada** pelo limite. Uma issue cujo domínio já tem 3 em andamento fica na `Todo` e a delegação passa à próxima.
+>
+> *Fonte: docs/contrato.md:748-757,817-821*
+
+> Atenção: o contrato (§4) diz que o sync cria "`QA contínuo` e a `Curadoria`, aposentada" no `DEV`. O código também cria `Releases` (está em `campos.json`). `Curadoria` como âncora de issue está aposentada; o que resta é o agendamento do curador, que entrega as propostas na resposta final.
+>
+> *Fonte: config/itsaplan/campos.json:265-267; docs/contrato.md:666-667; agents/protocolo.md:21*

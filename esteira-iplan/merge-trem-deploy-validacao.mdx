@@ -1,0 +1,652 @@
+---
+title: "Merge, trem, deploy e validação"
+description: "Como o PR vira main, vira staging e é validado."
+noindex: true
+---
+
+Este capítulo descreve o que o Maestro (o orquestrador da Esteira IPLAN) faz com uma entrega depois que o executor a entrega: da conferência do PR ao Done. Os valores são os da raia `nota-carioca-v2` (repositório `prefeitura-rio/nota-carioca-v2`, branch `main`, projeto `NOTA`), definidos em `config/raias.json` e nos padrões de `maestro/config.py`.
+
+## Visão geral: a raia e as fases do item
+
+**Para que serve.** A raia é a unidade de trabalho da esteira: uma iniciativa, um repositório e os perfis de CI e deploy dele. Cada raia roda o próprio ciclo, então uma raia parada não para as outras.
+
+**Quando acontece.** A cada tick do Maestro (`interval_s` = 20 s), para cada raia.
+
+**Passo a passo (ordem real do ciclo de `esteira.py:cycle`).**
+
+1. Reconciliação: compara as intenções gravadas e o estado das issues com o GitHub e o It's a Plan (adoção incluída).
+2. Solta as entregas seguradas por main quebrada se a main mudou.
+3. Avança o deploy quebrado (`quebra`), depois a main quebrada (`main_quebrada`).
+4. Avança os itens que ocupam a vaga (merge, deploy, validação, revert, parada), relendo o item antes de cada passo.
+5. Avança os itens `aguardando_cluster` e, na raia Terraform, os que esperam a aplicação.
+6. Avança o trem em andamento (`trem_fluxo.advance`).
+7. Tenta de novo as entregas seguradas pela regra da branch (`regra.retry_due`).
+8. Começa o próximo item (`start_next`): prepara quem está em preparação, forma trem ou pega um PR.
+9. Fecha as esperas do ciclo (`settle_waits`).
+
+Fases do item, na ordem normal:
+
+```text
+ na_fila --> (trem: "CI da fila") --> pronta --> merging --> deploy
+                                                              |
+                          aguardando_cluster <--(sem convergir)
+                                                              v
+                                   devolvida <-- validacao --> done
+                                       ^             |
+                              revertendo <-----------+ (regressão)
+                  parada: disjuntor ou entrega segurada, em qualquer ponto
+```
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Intervalo do ciclo | 20 s | `config.py` (`interval_s`) |
+| Itens que ocupam a vaga | `merging`, `deploy`, `validacao`, `revertendo`, `reverting_push`, `parada` (não segurada), `plano_tf`, `aplicando` | `store.py` (`OCCUPYING`) |
+| Fora da vaga | `na_fila`, `pronta`, `trem`, `aguardando_cluster`, entrega segurada | `store.py` |
+| Profundidade de trens abertos | 3 | `raias.json` (`trem.profundidade`) |
+| Tamanho máximo do trem | 8 PRs | `raias.json` (`trem.max`) |
+
+A vaga é o que impede dois itens de mexer na main ao mesmo tempo. Com profundidade 3, a vaga só segura quem não é de um trem aberto (ver "Profundidade do pipeline").
+
+> QA vê: o campo `Esteira` da issue (um select escrito só pelo Maestro) com as opções `na fila`, `CI da fila`, `pronta`, `deploy`, `aguardando cluster`, `plano`, `aguardando aplicação`, `aplicando`, `validação`, `aprovada`, `devolvida`, `parada`. `merging` aparece como `pronta`, e `revertendo` e `reverting_push` aparecem como `deploy`.
+
+*Fonte: esteira.py:cycle, store.py (OCCUPYING, PREPARING, TREM), events.py (ESTEIRA_OPTION), config.py*
+
+## Conferir a entrega (passo 2 do contrato)
+
+**Para que serve.** Antes de qualquer merge, o Maestro confere se a entrega está completa e coerente: campos, PR, revisão 6.1 e CI. O que não passa volta ao executor com o motivo e o próximo passo.
+
+**Quando acontece.** Para toda issue em `Aguardando Homologação` que esteja há pelo menos 60 s na coluna (`handoff_min_s`) e sem run de agente pendente. Também antes da entrada na raia, na conferência antecipada.
+
+**Passo a passo (ordem de `delivery.py:judge_delivery`).**
+
+1. `Risco` vazio: devolve com "falta o campo `Risco` na issue."
+2. PR de outro repositório: devolve.
+3. PR já mergeado com 6.1 válida (revalidação deliberada): espera a adoção.
+4. PR não encontrado, fechado ou rascunho: devolve com "PR aberto da issue não encontrado (preencha o campo `PR`)."
+5. Base do PR diferente da branch da raia: devolve.
+6. PR com arquivo fora de `caminhos`, quando a raia define escopo (raia `Esteira`): devolve com a lista.
+7. `Revisão 6.1` diferente de `APROVADO` ou `SHA revisado` vazio: devolve e limpa a 6.1.
+8. 6.1 desatualizada: devolve. Vale como atual se o head é o SHA revisado, ou se todo commit depois dele é merge automático da base (dois pais, o segundo já na main, árvore igual à do merge automático).
+9. Checks do head, em três casos:
+   - Pendentes: espera. Sem nenhum check por 3 h, ou pendentes há mais de 3 h, devolve.
+   - Vermelhos que a main também falha (mesmos checks em um dos 20 commits recentes): segura o PR, não devolve (ver "Main quebrada").
+   - Vermelhos por outro motivo: reexecuta uma vez por head (`gh run rerun --failed`), espera 120 s e, se continuar vermelho, devolve com os checks, até 3 links e o comando `gh run view <run> --log-failed`.
+10. Verde só vale se o CI "assentou" (`ci_settled`): nenhum run do Actions em andamento, ou o último check concluiu há mais de 180 s.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Espera mínima na coluna | 60 s | `handoff_min_s` |
+| CI pendente máximo / sem check | 3 h | `ci_pending_max_s` (`MAESTRO_CI_PENDING_MAX_S`) |
+| Folga após reexecução | 120 s | `rerun_grace_s` |
+| Commits da main olhados para "main quebrada" | 20, resposta guardada 300 s | `MAIN_COMMITS`, `MAIN_VERDICT_TTL_S` |
+| Veredito aceito guardado | 10 min (enquanto nada muda) | `ACCEPTED_TTL_S` |
+| Assentamento do CI | 180 s | `rules.py` (`RUN_SETTLE_S`) |
+| PR só de documentação (`docs/**`, `*.md`) | dispensa a combinação testada | `rules.py` (`DOCS_ONLY`) |
+
+Devolução antes do merge não conta como reprovação: não leva `Reprovado homologação`.
+
+> Exemplo: a NOTA-500 chega com `Revisão 6.1 = APROVADO`, SHA revisado `ab12cd3` e CI verde, mas depois um commit manual muda o head para `ef45a67`. O Maestro não acha o commit como merge automático e devolve com "6.1 desatualizada". A issue volta à Todo, a 6.1 é limpa e o executor refaz a revisão.
+
+> QA vê: comentário `Homologação — KEY` na issue com "Devolvida antes do merge:" e "Próximo passo:"; coluna Todo; campo `Esteira = devolvida`. O check do PR mostra o run reexecutado.
+
+*Fonte: delivery.py:judge_delivery, rules.py (ci_settled, check_results), lane.py:give_back*
+
+## Árvore: conflito e "já está na main"
+
+**Para que serve.** Descobre, sem mergear, se o PR conflita com a main ou se já não muda nada. Evita merge impossível e PR vazio.
+
+**Quando acontece.** Na preparação (`prepare.py:mergeable`), antes de atualizar a branch ou entrar num trem.
+
+**Passo a passo.**
+
+1. Simula o merge com `git merge-tree`.
+2. Conflito: devolve a issue na hora, com a marca de integração (a próxima delegação vai a um integrador) e o próximo passo "atualize a branch com a main, resolva o conflito, nova 6.1 e entregue de novo."
+3. Árvore do merge igual à da branch da main (o PR não muda nada): `park_already_merged`. Item `parada`, issue em Blocked com `Parado` e `Tipo de bloqueio = decisão humana`. Aparece na caixa "Precisa de você" com Reenfileirar, Responder, Manter e Cancelar. Nunca volta sozinha ao executor.
+
+**Regras e números.** Sem prazo próprio: a decisão é imediata no tick da preparação.
+
+> Exemplo: o PR da NOTA-510 só reaplica uma mudança que já foi mergeada por outro PR. A árvore resultante é idêntica à da main. A issue vai a Blocked/Parado e a QA vê o item no Discord; a pessoa decide entre Reenfileirar e Cancelar.
+
+> QA vê: issue em Blocked com labels `Parado`; botões no Discord ( Precisa de você); `Esteira = parada`.
+
+*Fonte: prepare.py:mergeable, prepare.py:park_already_merged, lane.py:give_back*
+
+## Combinação testada: atualizar a branch e a vez
+
+**Para que serve.** Garante que o que vai para a main foi testado junto com a main atual. Num repositório com `ci.perfil = checks`, isso é feito atualizando a branch do PR (update-branch) e esperando o CI do head novo.
+
+**Quando acontece.** Quando o PR está atrás da main e vai pelo caminho de um PR por vez: PR reprovado por um trem, push do trem recusado, ou raia sem trem. No trem, a atualização é a "base fresca" (seção do trem).
+
+**Passo a passo.**
+
+1. Se o PR já contém a main, segue direto.
+2. Senão, só um PR da raia por vez pode atualizar (a "vez", `vez.py`). Os outros esperam com a causa `vez`.
+3. O Maestro pede `PUT .../update-branch` preso ao head (`expected_head_sha`).
+4. O PR fica com a vez até sair do caminho do merge: mergeado, devolvido, segurado, fora de Aguardando Homologação ou depois de 3 h. O prazo recomeça a cada atualização.
+5. O item volta à conferência: o CI do head novo roda e ele é conferido de novo.
+6. A conferência antecipada dos que esperam segue (entrega e conflito), sem gastar CI.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Vez de atualizar | 1 PR por vez por raia | `vez.py` (`vez_atualizacao:<raia>`) |
+| Prazo da vez | 3 h (`ci_pending_max_s`), recomeça a cada atualização | `vez.py:settle` |
+| Recusa do merge por falta de permissão `workflows` | devolve na hora, sem contar tentativa | `prepare.py` |
+| Recusa "behind base" | `update_branch` | `prepare.py` |
+
+> Atenção: a vez existe porque, em 20 e 21/11/2026, atualizar todas as candidatas a cada merge afogou os runners (CI de ~25 min levando 80 a 100). Hoje cada merge custa um CI, na ordem da fila.
+
+> QA vê: no histórico/`/status`, a espera `vez`; no PR, o commit "Merge branch 'main'" feito pelo App da esteira.
+
+*Fonte: vez.py, prepare.py:update_branch, github.py (update-branch), contrato §5.4 passo 4*
+
+## Merge de um PR por vez
+
+**Para que serve.** É o caminho de reserva quando não há trem: o Maestro mergeia um PR (squash) e o item segue para deploy. Também é o caminho das entregas que um trem não pode levar.
+
+**Quando acontece.** Quando a porta do merge (`merge_gate`) está aberta: vaga livre, sem trem em andamento, sem pausa, sem drenagem e sem run de deploy da main em andamento.
+
+**Passo a passo (`prepare.py:merge`).**
+
+1. Grava a intenção `merging` (se o processo cair, a reconciliação repete o merge, que é idempotente).
+2. Move a issue para a coluna Homologação.
+3. Executa `gh pr merge <n> --squash --match-head-commit <head>`. O `--match-head-commit` impede mergear um head que mudou.
+4. Em `finish_merge`: confere a árvore do merge contra a testada; diferença é só aviso ("ℹ ... a árvore do merge difere..."), e o deploy segue.
+5. Item vai à fase `deploy`, com `own_sha` e `merged_at`.
+
+Se o GitHub recusa:
+
+- Recusa de política da branch ("base branch policy prohibits the merge") com review exigida e todos os checks verdes: uma tentativa `--admin`.
+- Se o `--admin` também é recusado: `hold_rule`, que segura só essa entrega (item `parada`) e cria o item `regra-merge:<raia>` na caixa, para um administrador pôr o App no bypass do ruleset. Nova tentativa a cada 30 min.
+- "Without `workflows` permission": devolve na hora.
+- Qualquer outra recusa: tenta de novo, até 3 vezes.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Tentativas de merge | 3 (na 3ª devolve: "o GitHub recusou o merge do PR #N 3 vezes") | `prepare.py` (`MAX_MERGE_ATTEMPTS`) |
+| Nova tentativa da regra da branch | 30 min | `rule_retry_s` (`MAESTRO_REGRA_RETRY_S`) |
+| Erro seguido de preparação | 30 min, depois devolve à Todo | `PREP_FAIL_MAX_S` |
+| Run de deploy da main preso | acima de 3 h vira item `main-ci-preso:<raia>` e não segura | `prepare.py:merge_gate` |
+
+> Exemplo: o PR #700 está verde, mas o ruleset exige uma review que o App não pode dar. O Maestro tenta `--admin` e é recusado. A NOTA-520 vira `parada`; surge o item `regra-merge:nota-carioca-v2`. Às 30, 60, 90 min o Maestro tenta de novo. Quando o administrador põe o App no bypass, o merge passa sozinho.
+
+> QA vê: comentário `Homologação — KEY` "O GitHub recusa o merge do PR #700 pela regra da branch main, e o App da esteira não é bypass dela"; item `regra-merge`.
+
+*Fonte: prepare.py (merge, merge_gate, MAX_MERGE_ATTEMPTS), regra.py (hold_rule, retry_due)*
+
+## Trem de merge: composição e montagem
+
+**Para que serve.** Junta vários PRs prontos numa branch temporária, testa a combinação uma vez só e mergeia todos juntos. Reduz o custo de um CI completo por merge.
+
+**Quando acontece.** Na raia com `trem` configurado (a `nota-carioca-v2` tem). Se há candidatas elegíveis e a porta do merge está livre.
+
+**Passo a passo (`start_candidate` e `train_pass`).**
+
+1. Escolhe as candidatas em ordem de fila: prioridade, depois as que resolvem mais bloqueios, depois tempo na coluna, depois o número. Só entram as que estão na coluna, com 60 s de espera e sem run pendente.
+2. Se houve push recusado há menos de 10 min, não forma trem: usa o caminho de um PR por vez.
+3. Se há bissecção pendente, alterna entre o grupo da bissecção e o trem normal.
+4. PR que conflita com a branch: devolvido na hora com a marca de integração.
+5. PR que muda workflow: merge de pessoa (ver "Merge de pessoa").
+6. PR transversal (muita coisa, `ALONE_FILES` = 100 arquivos) vai sozinho; se já havia candidatas escolhidas antes dele, o trem sai sem ele.
+7. Quem não cabe num trem por outro motivo (já na branch, reprovado neste head) segue pelo caminho de um PR por vez antes do próximo trem.
+8. `combine`: com `git merge-tree` e `commit-tree` (dois pais), faz a combinação na ordem. O PR que conflita com a combinação fica de fora.
+9. `form`: publica a branch `esteira-trem/<raia>/<12 hex do commit final>` (push), grava o trem e os membros numa transação, muda os membros para a fase `trem` (campo `Esteira = CI da fila`) e registra `trem_formado`.
+10. Trem de um PR só que já contém a base, ou só de documentação (`as_is`): não tem branch (final = head); vale o CI do head.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Tamanho máximo | 8 | `raias.json` `trem.max` (opções válidas 2 e 8) |
+| Profundidade | 3 (opções 1, 2, 3) | `trem.profundidade` |
+| Especulativo | 1 (ligado) | `trem.especulativo` |
+| Atualizar acima de | 10 commits atrás (padrão) | `atualizarAcima` |
+| Atualizar em paralelo | 6 (padrão) | `atualizarParalelo` |
+| Atualizar por arquivo | teto 40 commits, intervalo 120 s | `trem.atualizarPorArquivo` |
+| Elegibilidade guardada | 3600 s | `trem.py` (`ELIGIBLE_TTL_S`) |
+| Vermelho guardado | 7 dias | `RED_KEEP_S` |
+| Pausa após push recusado | 10 min | `PUSH_RETRY_S` |
+| Metades da bissecção | a primeira leva o membro do meio ((n+1)//2) | `trem.py:halves` |
+
+O trem só vale para PRs que passaram na conferência da entrega; o estado dele é `ci` ou `merging`.
+
+> Exemplo: três PRs verdes, #701 (NOTA-601), #702 (NOTA-602) e #703 (NOTA-603), esperam. O Maestro forma o trem `a1b2c3d4e5f6`: combina #701, #702 e #703 em `esteira-trem/nota-carioca-v2/a1b2c3d4e5f6`. As três issues passam a `Esteira = CI da fila`. O CI roda uma vez nessa branch.
+
+> QA vê: branch `esteira-trem/nota-carioca-v2/<12 hex>` no GitHub; `Esteira = CI da fila` nas issues; título do trem mostra só o PR do topo; `/status`.
+
+*Fonte: trem.py (Train, standing, combine, form, halves), trem_fluxo.py:train_pass, esteira.py:start_candidate, raias.json*
+
+## Base fresca e atualização por arquivo
+
+**Para que serve.** Antes de entrar num trem, mantém a branch do PR perto da main sem gastar CI à toa. Só atualiza quando a distância ou os arquivos mexidos tornam a atualização necessária.
+
+**Quando acontece.** Na etapa `freshen` do `start_next`, antes de formar trem (com trem e sem pausa nem drenagem).
+
+**Passo a passo (`base_fresca.py`).**
+
+1. Conta quantos commits a main anda à frente do head (`git rev-list --count --first-parent <head>..<main>`).
+2. Com `atualizarPorArquivo`, só atualiza se (a) estiver mais de 40 commits atrás (`teto`), (b) houver arquivo em comum alterado desde o ancestral comum (`shared_paths`) ou (c) a leitura falhou. Riscos: `atras`, `teto`, `arquivo`, `leitura`.
+3. No máximo uma atualização a cada 120 s por raia (`trem_atualizacao_ultima`).
+4. Até `atualizarParalelo` vagas de atualização (`trem_atualizacao:<raia>`).
+5. Falha do update-branch: espera `UPDATE_WAIT_S` (15 min). Conflito vira devolução por conflito; falha por workflow devolve na hora.
+6. Registra `branch_atualizada` no histórico.
+7. Ficam de fora: PR só de documentação, PR de workflow de risco e PR reprovado por trem neste head.
+
+**Regras e números.** Teto 40; intervalo 120 s; espera após falha 15 min; vagas paralelas 6 (padrão).
+
+> QA vê: no PR, o commit de merge da main feito pelo App; no histórico, `branch_atualizada` (motivo `atras`, `teto`, `arquivo`, `leitura` ou `isolamento`).
+
+*Fonte: base_fresca.py, raias.json (trem.atualizarPorArquivo)*
+
+## CI do trem, vermelho e runner perdido
+
+**Para que serve.** Espera o CI da branch do trem e decide: verde segue para o merge, vermelho aciona isolamento/bissecção, runner perdido é reexecutado.
+
+**Quando acontece.** Todo tick com trem em `ci` (`trem_fluxo.py:advance_ci`).
+
+**Passo a passo.**
+
+1. Se um membro saiu (PR fechado, issue movida) ou a branch andou (base mudou): trem abortado (`trem_abortado`).
+2. Pendente além de `ci_pending_max_s` ou nenhum check: trem vermelho com `red = prazo`. Marca os membros, mas não devolve.
+3. Trem de 2 ou mais PRs: o primeiro check vermelho encerra o trem, sem esperar os outros nem reexecutar. Cancela os runs (`cancel_ci`) e vai para o isolamento (ver adiante).
+4. Grupo da bissecção (`split`) vermelho: divide em metades (`trem_dividido`).
+5. Trem de 1 PR só: espera todos os checks, reexecuta uma vez (`trem_ci_reexecutado`, folga de 120 s). Vermelho de novo: devolve a issue com o comentário "O CI do head do PR passou, mas o PR junto com a main atual não passa." e o próximo passo `git merge origin/<branch>`. Exceção: se a main também falha, não devolve (`red = main_quebrada`).
+6. Runner perdido (`lost_runner`): sinais `RUNNER_LOST` no log de job que falhou (desligamento do nó, perda de comunicação, action que não extraiu). Não cancela; espera os runs terminarem e reexecuta uma vez (`trem_runner_perdido`). Se passou `ci_pending_max_s` desde a formação, segue sem reexecutar.
+7. Verde: confere cada PR (aberto, mesmo head, mesma base), checa `merge_gate` (vaga via `pipeline.blocker`, pausa, drenagem; conserto de deploy ou main quebrados pula a vaga) e passa o trem a `merging`.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Prazo do CI do trem | 3 h | `ci_pending_max_s` |
+| Reexecução (trem de 1 PR) | 1 vez | `trem_ci_reexecutado` |
+| Folga de reexecução | 120 s | `rerun_grace_s` |
+| Reexecução por runner perdido | 1 vez | `trem_runner_perdido` |
+
+> Atenção: no trem de 2 ou mais PRs, o vermelho não é reexecutado: vai direto para o isolamento. O reexecutar-uma-vez é só do trem de 1 PR e do runner perdido.
+
+> QA vê: check do `esteira-trem/...` vermelho; comentário `Homologação — KEY` do PR devolvido, com checks e run; `Esteira = CI da fila` mudando para `devolvida`.
+
+*Fonte: trem_fluxo.py (advance_ci, lost_runner), rules.py (RUNNER_LOST), trem.py*
+
+## Isolamento e bissecção
+
+**Para que serve.** Descobre qual PR derrubou o trem vermelho. Primeiro testa cada PR sozinho, em paralelo; se nenhum falha sozinho, parte o grupo ao meio e repete.
+
+**Quando acontece.** Quando um trem de 2 ou mais PRs fica vermelho (`bisect` e `isolamento.start`).
+
+**Passo a passo.**
+
+1. Os membros voltam a candidatas e saem do trem (`drop`), registrando `trem_vermelho`.
+2. `isolamento.py` atualiza cada PR (update-branch sem limite de vagas nem intervalo, motivo `isolamento`) e deixa o CI do próprio PR rodar em paralelo. Cada membro passa por `esperando`, `pedido`, `verde`, `vermelho` ou `saiu`.
+3. Um vermelho basta: o culpado é devolvido com "O trem de merge &lt;id> com este PR ficou vermelho, e o PR foi conferido sozinho..." (resultado `culpado`).
+4. Sem vermelho e com pelo menos 2 verdes: bissecção (`bisseccao`). Divide em metades (a primeira leva o membro do meio) e testa cada metade como trem (`push_splits`, `trem_dividido`), alternando com o trem normal (`trem_ultimo`).
+5. Sem vermelho e menos de 2 verdes: `sem_culpado`.
+6. Grupo acima de `ci_pending_max_s` (3 h): `prazo`.
+7. Nenhum grupo é isolado duas vezes.
+
+**Regras e números.** Resultados do isolamento: `culpado`, `bisseccao`, `sem_culpado`, `prazo`. Chaves de estado: `trem_isolamento:<raia>`, `trem_bissecao`, `trem_vermelho`.
+
+> Exemplo: trem de 3 PRs, #701, #702, #703, e o #702 falha no check de teste. O Maestro cancela os runs do trem e abre o isolamento: #701, #702 e #703 rodam o CI de cada um, em paralelo. #701 e #703 ficam verdes, #702 fica vermelho: #702 é devolvido ("o PR foi conferido sozinho"). #701 e #703 voltam a candidatas e formam um trem novo, sem o #702. Se nenhum falhasse sozinho (as falhas só aparecem juntos), os 3 verdes seriam divididos: \{#701, #702\} e \{#703\}; o grupo vermelho se divide de novo até achar o par culpado.
+
+> QA vê: comentário `Homologação — KEY` no PR culpado; as outras issues voltam a `Esteira = na fila`; branches `esteira-trem/...` novas no GitHub.
+
+*Fonte: isolamento.py, trem_fluxo.py (bisect, end), trem.py (halves)*
+
+## Merge do trem e recusa passageira
+
+**Para que serve.** Mergeia os PRs do trem verde, um por um e em ordem, e trata a recusa passageira do GitHub sem devolver ninguém.
+
+**Quando acontece.** Trem em estado `merging` (`trem_fluxo.py:advance_merging`).
+
+**Passo a passo.**
+
+1. Cada membro é mergeado na ordem por `prepare.merge`.
+2. Recusa passageira (texto "base branch was modified", "try the merge again", "merge already in progress" ou "is being merged"): o membro volta à fase `trem` e tenta de novo no próximo tick. Mensagem: "Merge adiado: a base acabou de mudar (n/4); de novo no próximo tick". O contador `trem_recusas_passageiras` fica no item.
+3. Recusa real (qualquer outra, ou a passageira repetida): o membro recebe a marca `merge_recusado`, sai do trem e volta a candidata fora dos trens neste head. Quem já foi mergeado segue para o deploy; os demais voltam a candidatos (`trem_abortado`).
+4. Mergeado o último: compara a árvore da branch com a combinação (diferença só vira aviso), registra `trem_mergeado` e apaga a branch do trem (`DELETE git/refs/heads`; falha só entra no log).
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Adiamentos por recusa passageira | 4 (mensagem n/4) | `trem_fluxo.py:refused` |
+| `TRANSIENT_TRIES` | 5 | `trem_fluxo.py` |
+| Padrão do texto passageiro | regex `TRANSIENT_REFUSAL` | `trem_fluxo.py` |
+
+> Atenção: o contrato diz "até 4 vezes" e o código tem `TRANSIENT_TRIES = 5`. As duas coisas são verdade ao mesmo tempo. O código conta `tries = recusas + 1` e adia enquanto `tries < 5`: as tentativas 1 a 4 são adiadas (por isso a mensagem mostra n/4) e a 5ª recusa seguida deixa de ser tratada como passageira e vale como recusa real. Em resumo: 4 adiamentos, e o 5º erro devolve o PR do trem.
+
+> Exemplo: trem de 3 PRs verde. #701 é mergeado. No #702, o GitHub responde "Base branch was modified" (a main andou por fora). O #702 volta à fase `trem` com "Merge adiado (1/4)". No tick seguinte o merge passa. #703 é mergeado, a branch do trem é apagada e os três seguem para o deploy. Se o #702 fosse recusado 5 vezes seguidas, ele sairia como `merge_recusado`, o #701 já estaria em deploy e o #703 voltaria a candidato.
+
+> QA vê: comentário "Merge adiado: a base acabou de mudar (n/4)"; a branch `esteira-trem/...` some do GitHub quando o último é mergeado; histórico `trem_mergeado`.
+
+*Fonte: trem_fluxo.py (advance_merging, refused, TRANSIENT_TRIES, TRANSIENT_REFUSAL), prepare.py*
+
+## Trem especulativo
+
+**Para que serve.** Enquanto o trem T1 testa, o Maestro monta o próximo (T2) em cima da combinação de T1, para o CI de T2 já estar rodando quando T1 mergear. Ganha tempo sem arriscar a main.
+
+**Quando acontece.** Só com `trem.especulativo = 1`, quando T1 está em CI e há candidatas livres. Estado kv: `trem_especulativo:<raia>`.
+
+**Passo a passo.**
+
+1. T2 é formado sobre o commit final de T1, em estado `ci`, com branch publicada mesmo que tenha 1 PR. Nunca leva membros de T1.
+2. Se T1 fica verde e mergeia, T2 é promovido (`promote`) só se a árvore da branch bate com a base de T2 (`base_tree` de T1). Senão aborta sem culpa (`abort_speculative`).
+3. Se T1 falha, T2 é abortado e os membros voltam a candidatos.
+
+Não especula quando: main quebrada (suspeita ou confirmada), deploy quebrado, raia pausada ou drenando, push recusado há menos de 10 min, isolamento ou bissecção pendente, T1 é grupo da bissecção, T1 não tem branch, T1 tem rerun ou runner perdido, ou algum check de T1 já está vermelho. Falha de montagem: sem especulativo por 10 min (`trem_especulativo_falha`).
+
+**Regras e números.** Histórico: `trem_especulativo_formado`, `_promovido`, `_abortado`. O resumo das 21h conta formados, promovidos e abortados "sem culpa".
+
+> Exemplo: T1 = \{#701, #702\} em CI; chega #703. T2 = \{#703\} é formado sobre o commit final de T1. T1 fica verde e mergeia. A árvore da branch de T2 bate com a base de T1: T2 é promovido e já tem o CI pronto. Se T1 tivesse falhado, T2 seria abortado sem culpa e #703 voltaria a candidato.
+
+> QA vê: dois branches `esteira-trem/...` ao mesmo tempo; no resumo das 21h "Trens especulativos: n formado(s) ... promovido(s) ... abortado(s) sem culpa".
+
+*Fonte: trem_especulativo.py, trem_fluxo.py (advance_speculative, settle_speculative, promote, abort_speculative)*
+
+## Profundidade do pipeline e ordem do Done
+
+**Para que serve.** Com profundidade maior que 1, o trem seguinte pode ir a deploy e validar enquanto o anterior ainda valida. O Done sai na ordem do merge.
+
+**Quando acontece.** Na `nota-carioca-v2`, `trem.profundidade = 3`: até 3 trens abertos.
+
+**Passo a passo.**
+
+1. `pipeline.blocker`: só segura quem é de fora do trem e ocupa a vaga fora de `validacao`, ou o caso de já haver 3 trens abertos. Itens `aguardando_cluster` contam como trem aberto, mas não seguram.
+2. Um item aprovado antes do anterior fica com a aprovação guardada (`aprovado_em_espera`, histórico `aprovacao_em_espera`), sem contar como aberto.
+3. O Done respeita a ordem do merge (`older_open`, `merged_at`): só vai a Done quando os mais antigos terminaram.
+4. Se um item anterior é revertido, os trens posteriores abertos voltam a `deploy` com `deploy_alvo` = revert (`revalidate_after_revert`), com comentário "Validação refeita: &lt;KEY>, de um trem anterior, foi revertido..." (`revalidacao_por_revert`).
+
+**Regras e números.** Trens abertos: 3 (`profundidade`). Opções válidas: 1, 2, 3.
+
+> Exemplo: T1 (NOTA-601, 602) está em validação e T2 (NOTA-603) já foi mergeado e está em deploy. A NOTA-603 é aprovada antes da 602: fica `aprovada` em espera até a 601 e a 602 terminarem. Se a 601 for revertida, a 603 volta a `deploy` e é validada de novo.
+
+> QA vê: aprovação demorando para virar Done; comentário "Validação refeita: ..." na issue do trem posterior.
+
+*Fonte: pipeline.py (blocker, older_open, revalidate_after_revert), validate.py (HELD_APPROVAL)*
+
+## Merge de pessoa (workflow de risco)
+
+**Para que serve.** PR que muda workflow de CI de forma sensível não é mergeado pelo Maestro: espera uma pessoa. Trocar segredos, permissões ou runner pelo bot seria perigoso.
+
+**Quando acontece.** Na formação do trem e no caminho de um PR por vez, para PR que muda `.github/workflows/`.
+
+**Passo a passo (`workflow_risco.py`, `merge_pessoa.py`).**
+
+1. Só é sensível se as linhas `+/-` tocam: `secrets.`, `secrets[`, `secrets: inherit`, `permissions` (chave, escopo `contents: write`, `read-all`, `write-all`), `runs-on`, `pull_request_target`, `id-token`, ação nova (`uses: dono/repo` que a branch ainda não usava; não contam `actions/*`, `github/*` e `./...`; imagem `docker://` nova). Leitura que falha conta como sensível. Não vale na raia Terraform.
+2. Sensível: o item vira `parada` (histórico `held_workflow`), com comentário `Homologação — KEY` ("Segurada para o merge de uma pessoa...") e item `merge-pessoa:<raia>:<KEY>:<head7>` na caixa. O PR é relido no máximo 1 vez por minuto.
+3. Mergeado pela pessoa: o Maestro adota (deploy e validação).
+4. Fechado, head novo ou outra base: solta. Conflito: volta para integração.
+
+Desde 30/11/2026 o token do Maestro tem a permissão `workflows`, então workflows sem as marcas acima entram no trem normalmente.
+
+> QA vê: item `merge-pessoa` no Discord; `Esteira = parada`; o PR precisa ser mergeado por uma pessoa.
+
+*Fonte: workflow_risco.py, merge_pessoa.py, trem_fluxo.py:train_pass*
+
+## Deploy e convergência
+
+**Para que serve.** Depois do merge, confere se o código chegou ao staging. Só uma entrega implantada vai à validação.
+
+**Quando acontece.** Item em fase `deploy`. Dois perfis: `flux` (GitOps, o da `nota-carioca-v2`) e `github-actions`.
+
+**Passo a passo (perfil `flux`, `gitops.py` e `deploy.py:advance_gitops`).**
+
+1. Lê o cluster: o alvo `nota-carioca-staging/nota-carioca-v2` está implantado quando a revisão aplicada (`lastAppliedRevision`, ou `lastAppliedOriginRevision` para fonte OCI) contém o merge (ancestralidade no clone), `Ready = True` e `observedGeneration` em dia. Se o cluster não pode ser lido, falha fechada (não implanta).
+2. `Ready = False` com revisão que contém o merge: é falha de código. Senão é pendente.
+3. Implantado: `to_validation` (fase `validacao`, `Esteira = validação`, comentário "Implantado em staging (sha7); aguardando validação").
+4. Código quebrado: com `deploy_alvo` de outro item, segura (`convergencia.hold`). Na raia com trem, entra o modo "deploy quebrado" (sem revert). Sem trem, `start_revert`.
+5. Só documentação e mais de 5 min: "via rápida" direto para Done.
+6. Sem convergir em 3 h (`ci_timeout_s`) e sem quebra: `convergencia.hold`. O item vira `aguardando_cluster` fora da vaga, com relato no OPS. Só vira `parada` após 24 h (`gitops_hold_max_s`).
+7. Antes disso, `rerun_failed_publish` reexecuta uma vez o run da publicação (`deploy-staging.yaml`) que falhou por infraestrutura. Run cancelado é reexecutado inteiro se nada está na fila.
+
+Perfil `github-actions`: `classify_deploy_run` dá `pendente`, `codigo`, `infra`, `sem_deploy` ou `implantado`. Infra: vale um run posterior que cubra, senão reexecuta uma vez ("Deploy falhou; jobs que falharam reexecutados (1ª vez)"); a 2ª falha aciona `stop` ("deploy de &lt;sha7> falhou duas vezes"). Pendente além de 3 h: `stop`. Nenhum run em 3 h: `park_inconclusive`.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Prazo para implantar | 3 h | `ci_timeout_s` |
+| Espera do cluster fora da vaga | 24 h | `gitops_hold_max_s` |
+| Via rápida (só doc) | acima de 5 min | `no_run_grace_s` |
+| Reexecução da publicação | 1 por run | `deploy.py:rerun_failed_publish` |
+
+> Exemplo: o merge `abc1234` sai às 10:00; o Flux aplica `abc1234` às 10:12 com `Ready=True`. O item vai a `validacao` com o comentário "Implantado em staging (abc1234); aguardando validação". Se às 13:00 o cluster ainda não aplicou, o item vira `aguardando cluster` e um relato é aberto no OPS; a raia segue livre.
+
+> QA vê: `Esteira = deploy` e depois `validação` ou `aguardando cluster`; aviso "⏳ KEY: deploy de sha7 não convergiu em 180 min; relato ... aberto para a sentinela".
+
+*Fonte: deploy.py (advance_gitops, rerun_failed_publish), gitops.py, convergencia.py, espera.py, rules.py (classify_deploy_run)*
+
+## Validação 6.2 e veredito
+
+**Para que serve.** Um validador (agente) exercita a entrega no staging e dá o veredito. Só `APROVADO` leva a Done.
+
+**Quando acontece.** Item em fase `validacao`, depois do deploy (`validate.py`).
+
+**Passo a passo.**
+
+1. Pré-requisito: sem drenagem nem disjuntor aberto.
+2. Se `MAX_TRIES` (2) validadores já tentaram, ou o pool todo, e o item segue sem veredito: `park_inconclusive`.
+3. `pick_validator`: um validador livre (online, sem run pendente, nem pausado nem suspenso) que ainda não tentou o item, em rodízio (o menos recente primeiro). Nunca repete o mesmo validador no mesmo item. Sem outro livre, espera a vez.
+4. Limpa os campos 6.2 (`Validação 6.2`, `Classificação 6.2`, `SHA validado`), publica `Homologação — KEY` com "Validação acionada: SHA &lt;sha7> implantado em ... Validador: &lt;nome>." e delega a issue ao validador. Histórico `dispatched`.
+5. Veredito válido: o `SHA validado` bate com o implantado, o validador não tem run pendente e foi ele quem alterou `Validação 6.2` (por feed de atividade).
+6. Sem veredito: se a execução do validador acabou (depois de `SETTLE_S`), aciona outro no mesmo tick (`validator_ended`); se passaram 90 min, passa a outro (`next_validator`).
+7. Sem nenhum validador capaz online: aviso na caixa aos 30 min ("espera validador"); passado `validation_timeout_s` (90 min), `park_inconclusive`.
+8. Veredito atrasado: o `APROVADO` ou `REPROVADO` de quem já perdeu a vez fica guardado e vale no desfecho. Entre dois vereditos vale REPROVADO sobre APROVADO sobre INCONCLUSIVO.
+
+Veredito (`outcome`):
+
+| Veredito | O que acontece |
+|---|---|
+| `APROVADO` | Comentário "Validação APROVADA (&lt;validador>). SHA &lt;sha7>, PR #&lt;n>."; Done; tira `Reprovado homologação`. Em pipeline, o Done espera os trens mais antigos. |
+| `REPROVADO` com classificação `regressão` | Revert (próxima seção). |
+| `REPROVADO` com classificação `critério` | Devolve sem revert: "critério não atendido segundo &lt;validador>; o código continua na main (sem revert)." Marca `Reprovado homologação`. |
+| `INCONCLUSIVO` | Aciona outro validador; o 2º inconclusivo estaciona em Blocked/Parado, `Tipo de bloqueio = validação inconclusiva`. |
+| Raia Terraform, `REPROVADO` | Sem revert (a infraestrutura já mudou): devolve, a correção é outro PR. |
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Prazo sem veredito | 90 min | `validation_timeout_s` |
+| Tentativas | 2 validadores | `MAX_TRIES` |
+| Aviso sem validador | 30 min | `NOBODY_ABLE_ALERT_S` |
+| Acionamento recente (outra raia) | 120 s | `RECENT_DISPATCH_S` |
+| Evidências | `esteira-anexo`, PNG/JPEG até 10 MB; nunca são requisito | contrato §5.4 passo 7 |
+
+A segunda reprovação da mesma issue (label `Reprovado homologação` já presente, ou histórico `returned` ou `parked` anterior) estaciona em Blocked + `Parado` + `Reprovado`, `Tipo de bloqueio = decisão humana`, e abre o item `parado:KEY` na caixa.
+
+> Exemplo: SHA `abc1234` implantado. O validador `val-1` é acionado às 10:20. Às 11:50 (90 min) não há veredito; `val-2` é acionado. `val-2` publica `APROVADO` com `SHA validado = abc1234`. A issue vai a Done e o label `Reprovado homologação` é tirado, se havia. Se `val-2` também ficasse mudo, a issue iria a Blocked com `validação inconclusiva`.
+
+> QA vê: campos `Validação 6.2`, `Classificação 6.2`, `SHA validado`; comentários `Homologação — KEY` e `Validação de Staging — KEY`; coluna Done; label `Reprovado homologação`; item `validador-falhou:<KEY>` ou `sem-validador:<KEY>` no `precisa-de-voce`.
+
+*Fonte: validate.py (dispatch, outcome, decide, wait_validator, next_validator), lane.py (finish_done, park_inconclusive), contrato §5.4 passos 7 e 8*
+
+## Revert
+
+**Para que serve.** Desfaz o merge de uma regressão confirmada sem esperar uma pessoa, e devolve a issue ao executor na hora.
+
+**Quando acontece.** Veredito `REPROVADO` com classificação `regressão`, ou deploy GitOps quebrado em raia sem trem.
+
+**Passo a passo (`deploy.py`).**
+
+1. `start_revert`: grava a intenção `reverting_push`, executa `git revert --no-edit` no clone e dá push na main. Falha: `stop` com "revert não aplicou".
+2. `finish_revert_push`: histórico `reverted`, fase `revertendo`, aviso "⏪ KEY: ... Revert &lt;sha7> enviado à main".
+3. `give_back_after_revert`: devolve a issue já (reprovada, `post_merge`), com o próximo passo "leia a Validação de Staging, crie uma branch nova a partir da main, reaplique a mudança (revert do revert), corrija, nova 6.1 e entregue de novo."
+4. O item segue ocupando a raia até o deploy do revert implantar limpo (`advance_gitops_revert`). Em GitOps, se o revert quebrar ou não convergir em 3 h, `convergencia.hold_revert` abre relato e libera a raia.
+5. No `github-actions`, revert que falha vira `stop_revert` (parada); a cada 300 s (`RECHECK_STOPPED_REVERT_S`) o Maestro rechecka e libera sozinho se um run posterior implantou limpo ("Liberada sozinha").
+6. `release_after_revert`: aviso "⏪ KEY: revert &lt;sha7> implantado em staging; esteira &lt;nome> livre."
+7. Em pipeline, trens posteriores abertos voltam a `deploy` e são revalidados.
+
+**Regras e números.** Revert só na `main` da raia; na raia Terraform não existe; na raia com trem e deploy quebrado, não há revert (ver "Deploy quebrado").
+
+> Exemplo: a NOTA-610 tem `REPROVADO` + `regressão`. O Maestro reverte `abc1234` com `def5678`, avisa "⏪ NOTA-610: ... Revert def5678 enviado à main" e devolve a issue. Quando o Flux implanta o revert, avisa "esteira livre". A 2ª reprovação da mesma issue iria para Blocked/Parado.
+
+> QA vê: commit "Revert ..." na main; aviso ⏪ em `#resumo`; issue na Todo com `Reprovado homologação`.
+
+*Fonte: deploy.py (start_revert, finish_revert_push, give_back_after_revert, advance_gitops_revert, release_after_revert), pipeline.py, lane.py:give_back*
+
+## Main quebrada
+
+**Para que serve.** Detecta que a própria main está vermelha e consertá-la com prioridade, sem devolver PRs que falham por causa dela.
+
+**Quando acontece.** Só em raia com trem, que não é Terraform e cujo perfil de CI não é `opcional` (`main_quebrada.py`).
+
+**Passo a passo.**
+
+1. Suspeita: o commit mais novo (entre os 8 últimos, `SCAN`) com checks concluídos e vermelho. O Maestro grava `main_quebrada:<raia>`, reexecuta os jobs e registra `main_quebrada`. O fluxo não muda.
+2. Confirmação (histórico `main_quebrada_confirmada`, aviso em `#resumo`), em qualquer um destes casos: a reexecução fica vermelha (depois de 120 s); o commit mais novo também falha; ou passam 75 min (`main_broken_confirm_s`) sem concluir.
+3. Um vermelho só confirma se repete um teste que já falhou, ou se não diz qual teste falhou. Testes novos são tratados como intermitentes: reexecuta até 2 vezes por commit (`main_quebrada_reexecutada`). Leitores reconhecem as saídas de Go (`--- FAIL`), Vitest, Playwright e pytest.
+4. Reexecução verde: `main_quebrada_passageira`, sem issue.
+5. Conserto: abre uma issue `urgent` na Todo, `Domínio = transversal`, com título `main quebrada: <checks até 3> vermelho na <branch> em <sha7>` (com " (2ª tentativa)" quando é o caso) e descrição que começa com `**Main quebrada:** <raia> <sha>`. Delega a um integrador livre ou a um executor livre fora do teto (`delegate_fixes`). Histórico `conserto_aberto`.
+6. Furar a fila (`clear_the_way`): aborta o trem em CI (cancela os runs), aborta o especulativo e devolve à candidata o item em preparação. O PR do conserto vai sozinho num trem, sem esperar a vaga, e nunca é segurado.
+7. PRs que falham só nos mesmos checks da main ficam segurados (`hold.py`): item `parada` só para eles, sem pausar a raia, com um item único `main-quebrada:<raia>` na caixa. Quando a main muda, eles voltam a ser conferidos.
+8. Fim: a branch fica verde num commit que contém o vermelho (`main_consertada`, aviso de conserto; update-branch nas seguradas). Se o conserto mergeado não bastou, `conserto_insuficiente` e abre outro (até 2 tentativas).
+9. Prazo: mais de 4 h (`main_broken_max_s`) ou 2 consertos falhos geram o item `main-quebrada-prazo:<raia>` com aviso; a raia não para.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Tentativas de conserto | 2 | `main_quebrada.py` (`TENTATIVAS`) |
+| Commits olhados | 8 (suspeita), 30 (verde) | `SCAN`, `GREEN_SCAN` |
+| Reexecuções por commit | 2 | `REEXECUCOES` |
+| Confirmação por tempo | 75 min | `main_broken_confirm_s` |
+| Prazo | 4 h | `main_broken_max_s` |
+
+> Exemplo: o CI da main `9f8e7d6` falha em `backend / testes`. O Maestro reexecuta; vermelho de novo. Às 10:15 confirma, avisa e abre o conserto `main quebrada: backend / testes vermelho na main em 9f8e7d6`. O trem em CI é abortado; o PR do conserto passa à frente. Às 10:50 o conserto é mergeado e a main fica verde: sai o aviso e as seguradas voltam à conferência.
+
+> QA vê: aviso de quebra e de conserto em `#resumo`; issue `urgent` com título `main quebrada: ...`; item `main-quebrada:<raia>` e `main-quebrada-prazo:<raia>` no `precisa-de-voce`; `/status` mostra `main_quebrada`.
+
+*Fonte: main_quebrada.py, hold.py, delivery.py (broken_main), esteira.py:start_candidate*
+
+## Deploy quebrado
+
+**Para que serve.** Quando o deploy GitOps de um merge quebra o cluster numa raia com trem, não reverte: abre um conserto que fura a fila.
+
+**Quando acontece.** O cluster volta `codigo` (falha de código) numa raia GitOps com trem (`quebra.py`).
+
+**Passo a passo.**
+
+1. `quebra.enter`: grava `deploy_quebrado:<raia>`, registra `deploy_quebrado` e avisa em `#resumo`. Os suspeitos seguem em `deploy`.
+2. `clear_the_way`: aborta os trens e candidatas em andamento.
+3. Depois de 5 min (`deploy_broken_wait_s`), abre o conserto: título `deploy quebrado: <alvos> não fica saudável em <sha7>`, descrição `**Deploy quebrado:** <raia> <revisão>` com suspeitos, última revisão saudável e evidências do cluster. As evidências passam por `redact`, que troca e-mail, CPF, CNPJ, celular, JWT, tokens, URL com credencial, senha e "Failing row contains (...)" por `[omitido]`. O Maestro lê o cluster com uma ClusterRole só leitura (`esteira-maestro-diagnostico`).
+4. Cada suspeito ganha um comentário `Homologação — KEY`.
+5. O corpo do PR do conserto com a linha `Reverte: <KEY>` devolve cada citado como reprovado (`conserto_reverteu`).
+6. Fim: alvos saudáveis em revisão que contém a quebrada geram `deploy_consertado`, aviso de conserto, os suspeitos vão à validação e o conserto não iniciado é cancelado. Conserto mergeado que não bastou: `conserto_insuficiente`, abre outro (até 2).
+7. Prazo de 4 h (`deploy_broken_max_s`) ou tentativas esgotadas: `stop` (disjuntor), item na caixa com Retomar e Liberar, histórico `deploy_quebrado_parada`. Retomada por pessoa dá prazo novo e mais uma tentativa. Se o deploy volta sozinho, a raia parada pelo prazo é retomada sozinha; a pausa de pessoa continua.
+
+**Regras e números.**
+
+| Parâmetro | Valor | Onde |
+|---|---|---|
+| Espera antes do conserto | 5 min | `deploy_broken_wait_s` |
+| Prazo | 4 h | `deploy_broken_max_s` |
+| Tentativas | 2 | `quebra.py` (`TENTATIVAS`) |
+
+> QA vê: aviso de quebra e de conserto; issue `deploy quebrado: ...` e comentário `Homologação — KEY` nos suspeitos; item `esteira-parada:<raia>` se o prazo estoura.
+
+*Fonte: quebra.py, quebra_texto.py, espera.py (advance_waiting), deploy.py*
+
+## Conferência antecipada
+
+**Para que serve.** Antes de a entrega ocupar a raia, o Maestro já confere entrega e conflito. O que seria devolvido vai de volta ao executor sem esperar a vez.
+
+**Quando acontece.** Quando o motivo de não começar é `VAGA`, `DEPLOY_EM_ANDAMENTO` ou `PAUSA` (a drenagem não conta). `antecipada.py`.
+
+**Passo a passo.** Até 3 conferências por raia por tick (`EARLY_CHECKS`), a conferida há mais tempo primeiro. A mesma candidata é reconferida a cada 120 s (`WAIT_RECHECK_S`). Candidata que a conferência devolveria (CI vermelho, conflito) volta ao executor. Falha da conferência por mais de 30 min (`FAIL_ALERT_S`) abre `conferencia-falha:<raia>:<KEY>` com Reenfileirar e Ciente.
+
+> QA vê: issue devolvida sem nunca ter entrado na raia; `Esteira = devolvida`.
+
+*Fonte: antecipada.py, esteira.py:start_next*
+
+## Adoção e reconciliação
+
+**Para que serve.** Faz o Maestro continuar certo depois de queda, merge por fora ou issue movida à mão.
+
+**Quando acontece.** No início de cada ciclo (`reconcile.py`). A adoção de issues sem item roda a cada 300 s por issue (`ADOPT_EVERY_S`), e a cada tick para issues em Homologação.
+
+**Passo a passo.**
+
+1. Intenção `merging` e PR já MERGED: adota (nunca devolve). PR aberto com o mesmo head: repete o merge (idempotente). PR fechado ou head novo: a issue volta a Aguardando Homologação.
+2. Intenção `reverting_push`: revert já na main segue; senão repete.
+3. Intenções de devolução ou estacionamento deixadas pela queda terminam primeiro (`resume_closing`).
+4. Issue que saiu de Aguardando Homologação por fora: o item é esquecido (antes do merge) ou encerrado (Done ou Canceled depois do merge).
+5. Issue em Homologação sem item e com PR mergeado que está na main: vira item em `deploy` ("Adotada: PR #N já mergeado"), com `own_sha`. Vale o deploy mais recente de cada app esperado. Espera a vaga como trem de um PR só.
+6. Issue em Blocked trazida por pessoa para Homologação equivale a Revalidar.
+7. Issue cujo projeto não é mais o da raia: o item sai da esteira sem escrever nada na issue, com um comentário explicando.
+
+> QA vê: comentário "Adotada: PR #N já mergeado (sha7); segue o fluxo normal"; no histórico, `adopted`.
+
+*Fonte: reconcile.py (reconcile_merging, reconcile_revert_push, drop_stale, adopt, adopt_issue, outside_project)*
+
+## Disjuntor da raia
+
+**Para que serve.** Quando algo é grave demais para a esteira decidir (deploy que falha duas vezes, revert que não aplica, cluster que não converge), o Maestro para a raia, e só ela, e pede a uma pessoa.
+
+**Quando acontece.** `lane.stop`, em situações como: deploy que falha 2 vezes ou passa de 3 h, app esperado não implantado, revert que não aplica ou não implanta, Terraform pela metade, GitOps sem convergir no teto (24 h), deploy quebrado sem conserto em 4 h.
+
+**Passo a passo.**
+
+1. O item passa a `parada`; a raia é pausada com o motivo.
+2. Comentário "Raia &lt;nome> parada: &lt;motivo>"; item `esteira-parada:<raia>` na caixa com Retomar e Liberar; aviso "⏸ Esteira &lt;nome> pausada".
+3. Lembrete diário (`stop_remind_s` = 24 h) com a idade e o motivo.
+4. Retomar: o item volta à fase `stuck_from` (a validação recomeça do zero), com prazos novos. Liberar: esquece o item.
+
+Vigia da raia (`vigia_raia.py`): se há entrega esperando em Aguardando Homologação e nada entra na raia por 6 h (`lane_stall_s`), abre `raia-sem-vazao:<raia>` com o que segura (item na vaga, trem, pausa, erro repetido).
+
+**Regras e números.** Pausa só da raia; lembrete a cada 24 h; vigia a 6 h.
+
+> Atenção: o disjuntor da raia é diferente do "disjuntor aberto" do `breaker` (2 falhas, 15 min), que pausa o despacho de validadores em todas as raias.
+
+> QA vê: item `esteira-parada:<raia>` com botões Retomar e Liberar; aviso "⏸ Esteira ... pausada"; lembretes diários; `Esteira = parada`.
+
+*Fonte: lane.py (stop, resume_item, release_item), vigia_raia.py, config.py (lane_stall_s, stop_remind_s, breaker_*)*
+
+## Esperas por causa
+
+**Para que serve.** Registra o que a raia espera e por quanto tempo, para medir e diagnosticar.
+
+**Quando acontece.** Ao fim de cada ciclo (`settle_waits`). Uma linha `wait` no histórico por espera (nunca por tick), mantida por 30 dias.
+
+| Causa | Significado |
+|---|---|
+| `vaga` | outro item ocupa a raia |
+| `ci` | checks do head da candidata ainda não concluíram |
+| `pausa` | esteira pausada |
+| `drenagem` | drenagem em andamento |
+| `deploy_em_andamento` | run de deploy da main rodando |
+| `adocao` | PR mergeado que a adoção ainda não levou à validação |
+| `vez` | outro PR tem a vez de atualizar a branch |
+| `dominio` | `Domínio` já tem 3 issues em andamento na raia (`dominioMax`) |
+
+> QA vê: a linha "Esperas da esteira: ..." no resumo das 21h e o `/status`.
+
+*Fonte: esperas.py, espera.py, rules.py:metrics_text*
+
+## Quem mergeia e o que só uma pessoa faz
+
+**Para que serve.** Resume quem pode mudar o quê.
+
+| Ação | Quem faz |
+|---|---|
+| Mergear PR (trem, um por vez, revert, conserto) | só o Maestro (App `esteira-iplan`, token com `workflows`) |
+| Merge de PR de workflow sensível | só uma pessoa |
+| Pôr o App no bypass da regra da branch | só um administrador do repositório |
+| Retomar, Liberar, Reenfileirar, Ciente, decisões | pessoa, pelos botões da caixa Precisa de você |
+| Editar `Esteira`, `Risco` de decisão da esteira, escolher o validador | o Maestro (o campo `Esteira` é só dele) |
+| Escrever `Revisão 6.1`, `Validação 6.2`, `Classificação 6.2` | agentes (revisor e validador), nunca o executor na 6.2 |
+| Concluir `validação inconclusiva` (tipo de bloqueio) | só o Maestro |
+
+> Regra: o Maestro nunca mergeia sem a 6.1 aprovada para o SHA, sem CI verde (nem entrega sem nenhum check, nas raias com CI) e nunca mergeia na raia o que a conferência da entrega devolveria.
+
+> QA vê: quem fez o merge no GitHub (App `esteira-iplan`) e, no Discord, os botões da Precisa de você.
+
+*Fonte: contrato §5.4 (quem mergeia), agents/protocolo.md §6, merge_pessoa.py, regra.py*

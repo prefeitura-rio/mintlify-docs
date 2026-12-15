@@ -1,0 +1,540 @@
+---
+title: "Execução do agente"
+description: "Dispatcher, guarda, broker de token, anexos, isolamento e códigos de saída."
+noindex: true
+---
+
+Uma execução (run) é uma única vez em que um agente trabalha numa issue: um executor implementando, um validador homologando em staging, o QA fazendo a rodada diária. Cada run vira um Job efêmero do Kubernetes (um pod que nasce, trabalha e some). Três peças de código cuidam disso:
+
+| Peça | Onde roda | Código | O que faz |
+|---|---|---|---|
+| Runner do It's a Plan (`@itsaplan/runner` 0.8.0) | Pod `esteira-dispatcher`, namespace `esteira` | pacote externo fixado em `images/runner/package.json` | Faz o claim da tarefa de cada agente e executa o comando `launch.mjs` |
+| Dispatcher (`launch.mjs`, reaper, broker) | Mesmo pod | `runner/dispatcher/*`, `runner/broker.mjs` | Cria o Secret e o Job, segue o log, devolve o código de saída |
+| Guarda (`esteira-guarda`) | Dentro do Job, namespace `esteira-agentes` | `runner/guard/*` | Clona, retoma sessão, roda o opencode, confere o desfecho |
+
+> Atenção: o código do `@itsaplan/runner` (claim, lease, heartbeat do run, envio do resultado) é um pacote externo. O comportamento esperado está em `docs/contrato.md` §8.1, e a configuração, em `entrypoint.mjs` e `runner-config.mjs`.
+
+*Fonte: docs/contrato.md:1622-1631; runner/dispatcher/entrypoint.mjs:37-95; runner/dispatcher/runner-config.mjs:5-31*
+
+## 1. Linha do tempo de uma execução, do claim ao fim
+
+```text
+ It's a Plan        Dispatcher (ns esteira)            Job (ns esteira-agentes)
+ -----------        ------------------------           ------------------------
+ 1 run pendente
+   |--claim-------> runner chama launch.mjs
+ 2                  adota Job existente? --sim--------------------+
+                    | nao                                         |
+ 3                  le a issue: raia / produto                    |
+ 4                  portoes: drenagem, disjuntor,                 |
+                    outro Job da issue, trava da issue (15 s)     |
+ 5                  cria Secret run-<id> e Job run-<id> -------> pod sobe (gVisor)
+ 6                  heartbeat no Job a cada 60 s                  guarda: le Secret
+ 7                  segue o log do pod (a cada 2 s)               clona repo, retoma sessao
+ 8                                                                opencode run ... (horas)
+ 9                                                                confere desfecho nos campos
+10                  <-- exit code do conteiner <------------------ linha RESULTADO, exit N
+11                  solta trava, avisa disjuntor, escreve RESULTADO
+   <--resultado-----
+ 12 run finished  --> webhook agent_run.finished --> Maestro decide o proximo passo
+```
+
+Passo a passo, com o que cada um grava e os tempos limite:
+
+| # | Componente | Ação | O que grava e onde | Tempo limite |
+|---|---|---|---|---|
+| 1 | Runner | Faz claim para o agente (`esteira-executor-3` etc.). Config: `outputFormat=opencode-json`, `concurrency` = `concorrencia` do papel (1; só o `qa` tem 2), `timeoutMs` = `timeoutMin` do papel | Nada novo; passa `ITSAPLAN_RUN_ID`, `ITSAPLAN_TRIGGER`, `ITSAPLAN_ISSUE`, `ITSAPLAN_ISSUE_ID`, `ITSAPLAN_SYSTEM_PROMPT`, `ITSAPLAN_TIMEOUT_MS`, `ESTEIRA_AGENTE`, `ESTEIRA_PAPEL` e a tarefa no stdin | `timeoutMin` do papel (tabela da seção 2) |
+| 2 | `launch.mjs` | Valida o papel; se não existe em `papeis.json`, sai 2. Se o Job `run-<runId>` já existe, adota | Log `job.adotado` | nenhum |
+| 3 | `launch.mjs` | Confere variáveis do dispatcher (`ESTEIRA_AGENTE_IMAGEM` ou `ESTEIRA_PENTEST_IMAGEM`, `BROKER_URL`, `BUCKET_SESSOES` se o papel tem sessão) e monta os dados do Secret | Em memória | nenhum |
+| 4 | `launch.mjs` | Lê a issue (com a chave do agente) para achar a raia ou, no release, o produto; calcula repos e permissões do token | Em memória | falha: exit 7 |
+| 5 | `launch.mjs` | Calcula o prazo: `início + ITSAPLAN_TIMEOUT_MS - 60 s` | Vai ao Job em `ESTEIRA_PRAZO_MS` | restar menos de 15 min: exit 9, Job não criado |
+| 6 | `launch.mjs` | Espera os portões abrirem (seção 2) | Cria o Secret de trava `lock-issue-<id>` | consulta a cada 15 s |
+| 7 | `launch.mjs` | Cria o Secret `run-<runId>` e o Job `run-<runId>`; o Job vira dono do Secret | Secret e Job em `esteira-agentes` | nenhum |
+| 8 | Kubernetes | Agenda o pod no pool `workload=esteira-agentes` (gVisor), puxa a imagem `esteira-agente` | Pod | `activeDeadlineSeconds` = prazo restante + 120 s |
+| 9 | `launch.mjs` | Heartbeat: grava a anotação `esteira.prefeitura.rio/heartbeat` no Job | Anotação do Job | a cada 60 s |
+| 10 | Guarda | Lê o Secret montado, recusa começar com menos de 15 min, clona, retoma a sessão, prepara contexto e config do opencode | Campo `Guarda` da issue | clone: 15 min |
+| 11 | Guarda | Roda `opencode run --format json --auto` | Campo `Sessão do executor`; sessão exportada ao GCS | aborta 5 min antes do prazo |
+| 12 | Guarda | Confere o desfecho nos campos da issue; se incompleto e a sessão parou por erro, retoma uma vez | Nada novo | uma retomada só |
+| 13 | Guarda | Solta as contas de staging que sobraram, escreve `RESULTADO` e sai com o código | Última linha do stderr | nenhum |
+| 14 | `launch.mjs` | Lê o código do contêiner, solta a trava da issue, informa o disjuntor, repassa a linha `RESULTADO` por último | `POST /breaker` no Maestro | nenhum |
+| 15 | Runner e It's a Plan | Fecham o run; o It's a Plan dispara o webhook `agent_run.finished` | Run `success`/`failed`/`canceled` com o erro = linha `RESULTADO` | entrega do webhook: 10 s, 8 tentativas |
+| 16 | Kubernetes | Apaga o Job (e o Secret) depois de `ttlSecondsAfterFinished` | nada | 3600 s (1 h) |
+
+> Exemplo: executor de 480 min inicia às 10:00:00. Prazo = 17:59:00. A guarda aborta a sessão às 17:54:00, resgata o trabalho, exporta a sessão e sai 9. O Job teria `activeDeadlineSeconds` de 28 860 s (prazo restante + 120 s) se criado sem espera nos portões. Se o executor ficou 2 h na fila dos portões, o Job nasce com prazo menor, não maior.
+
+> QA vê: no It's a Plan, a página do run mostra estado, tentativas, tokens e o erro, que é a linha `[esteira-guarda] RESULTADO KEY exit=N: motivo`. No Discord, falha de qualquer agente cai em `#agentes`.
+
+*Fonte: docs/contrato.md:1622-1822; runner/dispatcher/launch-run.mjs:175-236; runner/lib/deadline.mjs:1-16; runner/guard/guard.mjs:81-161*
+
+## 2. O dispatcher
+
+### 2.1 Como recebe o run
+
+`entrypoint.mjs` sobe quatro coisas no mesmo pod: o runner do It's a Plan (processo filho), o health `:8080` (`GET /healthz`, 200 enquanto o filho vive, senão 503), o broker `:8081` e o reaper. Para cada agente de `config/itsaplan/agentes.json` que tem chave em `ITSAPLAN_AGENT_KEYS`, ele monta uma entrada do runner. Agente sem chave ou com papel inexistente é ignorado com aviso `agente.ignorado`; se nenhum sobra, o pod sai com código 1.
+
+Quantidade de agentes hoje (lida em `agentes.json`): 24 executores, 24 validadores, 6 integradores, e 1 de cada de `qa`, `curador`, `jira`, `sentinela`, `pentest`, `revisor-prs` e `release`.
+
+| Papel | Prazo (`timeoutMin`) | CPU pedida / limite | Memória pedida / limite | Disco | Imagem |
+|---|---|---|---|---|---|
+| executor | 480 | 2 / 4 | 6Gi / 12Gi | 30Gi | agente |
+| integrador | 120 | 2 / 4 | 6Gi / 12Gi | 30Gi | agente |
+| validador | 120 | 1 / 2 | 4Gi / 8Gi | 20Gi | agente |
+| qa | 240 (concorrência 2) | 1 / 2 | 4Gi / 8Gi | 20Gi | agente |
+| pentest | 300 | 2 / 4 | 8Gi / 16Gi | 30Gi | pentest |
+| release | 360 | 500m / 1 | 2Gi / 4Gi | 10Gi | agente |
+| revisor-prs | 240 | 1 / 2 | 4Gi / 8Gi | 20Gi | agente |
+| curador | 120 | 500m / 1 | 2Gi / 4Gi | 10Gi | agente |
+| sentinela | 90 | 500m / 1 | 2Gi / 4Gi | 10Gi | agente |
+| jira | 60 | 500m / 1 | 2Gi / 4Gi | 5Gi | agente |
+
+*Fonte: config/papeis.json; config/itsaplan/agentes.json; runner/dispatcher/runner-config.mjs*
+
+### 2.2 Portões antes de criar o Job
+
+`waitForGates` consulta nesta ordem, a cada 15 s, e só cria o Job quando nenhum bloqueia. Maestro ou cluster indisponíveis também bloqueiam (falha fechada, motivo `indisponivel`).
+
+| Ordem | Portão (`motivo` no log) | Bloqueia quando |
+|---|---|---|
+| 1 | `drenagem` | `GET /drain` do Maestro diz `draining` |
+| 2 | `disjuntor` | `GET /breaker` diz `open` (provedor 15 min; orçamento 30 min) |
+| 3 | `job_da_issue` | existe outro Job ativo com o label `esteira.prefeitura.rio/issue=<id>` |
+| 4 | `trava_da_issue` | o Secret `lock-issue-<id>` é de outro run vivo |
+
+O quarto portão toma a trava em vez de só olhá-la. É o API server que garante a exclusão: o segundo POST do Secret recebe 409. A trava vale até o Job terminar. Se o dono não tem Job ativo (terminou, foi apagado, ou nunca nasceu há mais de 5 min de graça), a trava é considerada abandonada: quem a vê apaga com precondição de `uid` e disputa de novo. Resultado: no máximo um Job ativo por issue, mesmo com dois launches simultâneos e mesmo depois de reinício do dispatcher, porque a trava vive no cluster.
+
+O launch só loga quando o motivo muda (`portao.aguardando`, depois `portao.aberto`). Se restarem menos de 15 min do prazo durante a espera, ele desiste: exit 9, sem Job.
+
+> Exemplo: o validador `esteira-validador-2` é acionado para NOTA-210, mas o Job do executor da NOTA-210 ainda está ativo. Log do dispatcher: `portao.aguardando run=... motivo=job_da_issue job=run-... issue=NOTA-210`. Quando o Job do executor termina, o log mostra `portao.aberto depois_de=job_da_issue`.
+
+> QA vê: o run fica "em execução" no It's a Plan sem sinal de vida na issue enquanto espera num portão. Isso explica execução "parada" durante drenagem (por exemplo, a atualização do It's a Plan às 03:05) ou disjuntor aberto. O item "Liberar agora" do disjuntor de orçamento aparece em `#precisa-de-voce`.
+
+*Fonte: runner/dispatcher/gates.mjs:13-56; runner/dispatcher/issue-lock.mjs; runner/lib/lease.mjs; docs/contrato.md:1632-1645, 1472-1500*
+
+### 2.3 O Secret e o Job
+
+Nome: `run-<runId>` para o Secret e para o Job. Secret e Job levam os labels `app.kubernetes.io/part-of: esteira`, `esteira.prefeitura.rio/run`, `/agente`, `/papel` e, havendo issue, `/issue` (id numérico). O Job leva a anotação `esteira.prefeitura.rio/issue-key` (a KEY) e a de heartbeat.
+
+O Secret (efêmero, tipo Opaque) contém:
+
+| Chave | Conteúdo | Quem usa |
+|---|---|---|
+| `prompt` | a tarefa que o runner mandou no stdin | guarda |
+| `system-prompt` | `ITSAPLAN_SYSTEM_PROMPT` | guarda |
+| `ITSAPLAN_API_KEY` | chave do agente no It's a Plan | guarda e opencode |
+| `ESTEIRA_BROKER_TOKEN` | 32 bytes aleatórios em hex, novos a cada run | só como arquivo, para falar com o broker |
+| `BIFROST_API_KEY` | virtual key única de todos os agentes | opencode |
+| segredos do papel | lista `segredos` do papel (ex.: `NOTACARIOCA_ORACLE_*`, `RAIA_APP_MCP_SERVER_TOKEN`, `STRIX_BIFROST_API_KEY`, `BACKSTAGE_TOKEN`, `GITLAB_TOKEN`) | opencode |
+
+Mais as anotações `esteira.prefeitura.rio/github-repos` e `github-permissions` (e `github-repos-contexto` quando há repos de contexto), que dizem ao broker qual token pode emitir. Sem `BIFROST_API_KEY` no dispatcher, o launch sai 7. Sem `ITSAPLAN_API_KEY` no ambiente, sai 6.
+
+O Job: `restartPolicy: Never`, `backoffLimit: 0` (nunca reexecuta sozinho), `ttlSecondsAfterFinished: 3600`, `terminationGracePeriodSeconds: 180`, `activeDeadlineSeconds` = prazo restante + 120 s, `runtimeClassName: gvisor`, `nodeSelector workload=esteira-agentes` com a toleration correspondente, `safe-to-evict: "false"`, ServiceAccount `esteira-agente` (a `esteira-sentinela` no validador de raia com acesso a cluster, que ganha também o label `esteira.prefeitura.rio/acesso-cluster: leitura`; a sentinela usa a `esteira-sentinela-ops`), `imagePullSecrets: ghcr-credentials`, contêiner principal chamado `agente`, usuário 1000, `runAsNonRoot`, `allowPrivilegeEscalation: false`, `drop: [ALL]`, `seccompProfile: RuntimeDefault`. Volumes: `workspace` (emptyDir com `sizeLimit` = `disco` do papel, montado em `/workspace`), `run` (o Secret, somente leitura, em `/run/esteira/run`, modo 0440) e `config` (ConfigMap `esteira-config`, somente leitura, em `/etc/esteira/config`). Sidecars da raia entram como sidecars nativos (por exemplo, o Postgres 17 de teste da `nota-carioca-v2`, com `NOTA_TEST_DATABASE_URL` no ambiente do agente).
+
+Limpeza: o Job é dono do Secret (ownerReference, aplicado logo depois da criação), então apagar o Job leva o Secret. O Job some 1 h depois de terminar. Se a criação do Job falha com erro que não seja 409, o launch apaga o Secret recém-criado.
+
+> Exemplo: run 9f2c do executor na NOTA-210 gera Job e Secret `run-9f2c...`, labels `esteira.prefeitura.rio/papel=executor`, `esteira.prefeitura.rio/issue=<id>`, anotação `issue-key=NOTA-210`, `github-repos=prefeitura-rio/nota-carioca-v2`, permissões de escrita (seção 4).
+
+> QA vê: não há tela para o Job. Quem tem acesso ao cluster vê `kubectl -n esteira-agentes get jobs -l esteira.prefeitura.rio/issue=<id>`. Para QA, o sinal é o campo `Guarda` da issue (seção 3) e o run no It's a Plan.
+
+*Fonte: runner/lib/jobspec.mjs:45-205; runner/dispatcher/launch-run.mjs:56-172; runner/lib/constants.mjs; docs/contrato.md:1771-1781*
+
+### 2.4 Acompanhamento, heartbeat, reaper e concorrência
+
+- Segue o log do pod a cada 2 s. Linha que começa com `{` é evento JSON do opencode e vai ao stdout (o runner a interpreta, formato `opencode-json`). O resto vai ao stderr. A linha `RESULTADO` da guarda é retida e escrita por último. Todo texto passa por `redact`: segredos registrados viram `***`.
+- Falha passageira do API server (sem resposta, 429, 5xx) vira aviso `k8s.indisponivel` e a volta seguinte tenta de novo.
+- Heartbeat: a cada 60 s o launch grava a hora na anotação do Job. Reaper (no mesmo pod, a cada 5 min): Job ativo cujo heartbeat é mais velho que 15 min é apagado, e o Secret vai junto. Isso cobre o caso em que o `launch.mjs` morreu e já não há quem acompanhe.
+- Reinício do dispatcher (`Recreate`, `replicas: 1`, 120 s de carência): o Job continua; o runner reenvia o run e o launch adota o Job pelo nome. SIGTERM ou SIGINT no launch geram a linha `RESULTADO` com exit 143 ou 130, mas "o Job continua e pode ser adotado".
+- Concorrência: um agente roda um run por vez (`concurrency` 1), exceto o `qa`, com 2. Entre agentes, no máximo um Job ativo por issue (portões 3 e 4). O dispatcher estima uns 61 runs simultâneos num dia cheio (comentário em `dispatcher.yaml`).
+- Run zumbi: o Maestro ignora run pendente por mais de 9 h (`MAESTRO_ZOMBIE_RUN_S`), pois isso é maior que o maior prazo de papel.
+
+> Atenção: código 124 e código 9 convivem. O 124 nasce no dispatcher quando o Job terminou com `DeadlineExceeded` antes de o contêiner reportar nada. O 9 nasce no launch (sobra menos de 15 min) ou na guarda (prazo esgotando). Os valores são constantes diferentes com o mesmo nome (`EXIT_DEADLINE`) em `follow.mjs` e `context.mjs`.
+
+> QA vê: execução que falha e volta sozinha ("Retomada — KEY") é a regra "retomar morta" do Maestro: até 3 retomadas, na 4ª a issue fica `Parado` e vira item na caixa. Falha por orçamento (exit 10) volta à fila sem contar entre as 3.
+
+*Fonte: runner/dispatcher/follow.mjs; heartbeat.mjs; reaper.mjs; launch.mjs:30-41; deploy/dispatcher.yaml:25-37, 103-114; docs/contrato.md:787-800*
+
+## 3. A guarda
+
+A guarda é o entrypoint da imagem `esteira-agente` (`/usr/local/bin/esteira-guarda`). Tudo o que ela escreve vai ao stderr com o prefixo `[esteira-guarda]`; o stdout só leva eventos JSON do opencode.
+
+### 3.1 Sequência exata
+
+1. **Contexto.** Lê `papeis.json` e `raias.json` do ConfigMap. Papel desconhecido: exit 2. A raia vem de `ESTEIRA_RAIA` (o launch já a resolveu; a guarda não consulta a API).
+2. **Segredos.** Lê `prompt`, `system-prompt`, `ITSAPLAN_API_KEY`, `BIFROST_API_KEY` e os segredos do papel de `/run/esteira/run`. Segredo vazio: exit 6. Todos os valores são registrados para mascaramento no log. O token do broker fica só no arquivo e é lido pelos helpers do git e do `gh`.
+3. **Prazo.** Se faltam menos de 15 min para `ESTEIRA_PRAZO_MS`, sai 9 sem iniciar o opencode.
+4. **Lê a issue** (só executor e integrador, papéis com `escrita`): campos `PR` e `Sessão do executor`. Falha na leitura: aviso `issue.nao_lida`, segue com base e sessão novas.
+5. **Clona** (papéis com `repo: "raia"`): `git clone` com a credencial do broker, até 15 min.
+   - Executor e integrador (`escrita`): partem do branch remoto da issue se existir (primeiro o branch do PR do campo `PR`, se aberto e do repo da raia; depois o branch mais recente que casa `<projeto minúsculo>-<n>-`, ex.: `nota-210-corrige-paginacao`); senão da base da raia (`main` na `nota-carioca-v2`).
+   - Papéis de leitura: `origin/<base>` destacado.
+   - `repo: "leitura"` e `"produto"` (release): sem clone; o diretório de trabalho é `/workspace`.
+   - Falha: exit 7.
+6. **Contexto só leitura.** Clona rasos (`--depth 1`) os `reposContexto` do papel (hoje `prefeitura-rio/infra` para executor, validador e pentest) em `/workspace/contexto/<repo>`, com token de leitura pedido ao broker (`?escopo=contexto`), sem gravar em disco, e deixa a árvore sem escrita. Falha é só aviso; a variável `ESTEIRA_CONTEXTO` só existe se algum repo foi clonado.
+7. **Config do opencode.** Mescla `opencode.base.json` com `papeis/<papel>.json` num arquivo temporário (`OPENCODE_CONFIG`) e aponta `OPENCODE_CONFIG_DIR` para `agents/opencode`.
+8. **Retoma a sessão** (só papel com `sessao: true`, hoje só o executor, e com issue): lê `Sessão do executor`, baixa `gs://${BUCKET_SESSOES}/sessoes/<issueId>/<ses_...>.json.gz`, confere elegibilidade e faz `opencode import`. Elegível quando: é do mesmo diretório, atualizada há no máximo 120 h, até 350 mil tokens de contexto, e não terminou por estouro de contexto. Qualquer falha ou inelegibilidade vira sessão nova (log `sessao.nova` com o motivo): o pior caso é refazer, nunca perder a entrega.
+9. **Escolhe o modelo.** `agents/modelos.json`, entrada do papel: `model`, `variant` e `agent` opcional.
+
+| Papel | Modelo | Variante | Agente opencode |
+|---|---|---|---|
+| executor, integrador, release | anthropic/claude-sonnet-5-5 | xhigh | executor, integrador, release |
+| validador | anthropic/claude-sonnet-5-5 | high | validador |
+| qa | anthropic/claude-opus-5-5 | xhigh | (padrão) |
+| sentinela, curador, jira | anthropic/claude-sonnet-5-5 | high | (padrão) |
+| revisor-prs, pentest | anthropic/claude-sonnet-5-5 | xhigh | (padrão) |
+| Strix (fora do opencode) | openai/salesforce-openai/gpt-6.2-sol | xhigh | n/a |
+
+Sem entrada para o papel ou arquivo ilegível: aviso e vale o padrão da config (`anthropic/claude-sonnet-5-5`). A chamada vai pelo Bifrost (`http://bifrost.bifrost.svc.cluster.local:8080`), com provedores `anthropic`, `bifrost-google` e `salesforce-openai`.
+
+10. **Monta o prompt:** `[Guarda da esteira <versão>]`, a nota de retomada (se houve), o system prompt do It's a Plan e a tarefa. A versão é a tag da imagem (`sha-<12 hex>`).
+11. **Grava o campo `Guarda`** na issue (REST) com `<agente> <versão> <data ISO>` e, se retomou, `Sessão do executor`. Falha de gravação é só aviso.
+12. **Roda** `opencode run --format json --auto [--session ID] --model M --variant V --agent A -- <prompt>`.
+13. **Durante a execução:** repassa o stdout; o inspetor lê cada evento JSON e captura o id da sessão (grava em `Sessão do executor` assim que aparece), erro de provedor, orçamento esgotado, e "paradas" (ferramenta recusada, permissão rejeitada, erro de sessão).
+14. **Ao fim:** exporta a sessão ao GCS (`opencode export`, 45 s; falha só avisa), depois decide o desfecho (3.3).
+15. **Sempre, por qualquer caminho:** solta no broker as contas de staging que o agente reservou e esqueceu (sem mudar o código de saída), espera o stdout esvaziar, escreve a linha `RESULTADO` e sai.
+
+> Exemplo: log de uma retomada. `sessao.retomada issue=NOTA-210 sessao=ses_abc... tokens=187342`, depois `opencode.inicio papel=executor modelo=anthropic/claude-sonnet-5-5 agente=executor sessao=ses_abc... tentativa=1`. Sessão inelegível: `sessao.nova issue=NOTA-210 motivo="a sessão ses_abc... tem 412000 tokens de contexto (limite 350000)"`.
+
+> QA vê: o campo `Guarda` da issue no It's a Plan (formato `esteira-executor-3 sha-1a2b3c4d5e6f 2026-12-10T13:04:11.000Z`) mostra qual agente e qual versão da guarda rodou por último. O campo `Sessão do executor` mostra o id `ses_...` da sessão retomável. O comentário do agente cita `[Guarda da esteira <versão>]` (o protocolo exige isso no `Validação de Staging — KEY`).
+
+*Fonte: runner/guard/guard.mjs:81-161; workspace.mjs; contexto.mjs; resume.mjs; session-store.mjs:7-50; opencode-run.mjs; agents/modelos.json; runner/guard/fields.mjs*
+
+### 3.2 O que a guarda faz com um SIGTERM e com o prazo
+
+Dois motivos de parada pedida: SIGTERM/SIGINT (`sinal`) e o aborto do prazo (`prazo`, 5 min antes de `ESTEIRA_PRAZO_MS`). Nos dois casos o opencode recebe SIGTERM e, passados 60 s, SIGKILL. Depois, no executor e no integrador, se há trabalho local (arquivos alterados ou commits sem push), a guarda faz o resgate do WIP: commit `wip(KEY): trabalho salvo de execução interrompida` com `--no-verify` e push sem force, nunca na base (na base ou destacado, vai para `<projeto>-<n>-wip`; se o push falha tenta outro nome com carimbo de tempo, e em último caso mantém o commit local). Exporta a sessão e sai: 143 no sinal, 9 no prazo. O desfecho não é conferido nesses casos.
+
+> Exemplo: `RESULTADO NOTA-210 exit=9: prazo do runner esgotando; sessão abortada; WIP salvo em origin/nota-210-corrige-paginacao`. Na issue, o próximo executor retoma esse branch.
+
+*Fonte: runner/guard/run-state.mjs; attempt.mjs:12-20; interrupt.mjs; wip.mjs:10-38*
+
+### 3.3 A checagem do contrato tipado
+
+A guarda não lê o texto que o modelo escreveu. Ela não valida JSON de saída do opencode. O "contrato tipado" são campos, colunas e labels da issue no It's a Plan, lidos por REST depois da sessão (falha fechada). Só roda para papéis com `conferirDesfecho` (executor, integrador, validador, release) e nos gatilhos `delegation` e `status` (o release também em `mention`).
+
+| Papel | Desfecho válido | O que gera exit 3 |
+|---|---|---|
+| executor | Coluna `Done` ou `Canceled`; ou `Aguardando Homologação` com `Risco`, `PR`, `Revisão 6.1 = APROVADO` e `SHA revisado` de 40 hex; ou bloqueado (coluna `Blocked` ou label `Bloqueio`/`Parado`) com `Tipo de bloqueio` | Qualquer outra coluna; entrega sem algum desses campos; bloqueio sem `Tipo de bloqueio` |
+| integrador | O do executor, mas com `Revisão 6.1` e `SHA revisado` gravados por ele nesta execução (feed de atividade); ou label `Precisa de executor` em `Todo`/`In Progress` | Entrega com a label `Precisa de executor` ao mesmo tempo; 6.1 de execução anterior |
+| validador | `Validação 6.2` e `SHA validado` gravados por ele nesta execução e, se não aprovado, `Classificação 6.2` | Qualquer um faltando ou gravado antes do início da execução |
+| release | Campo `Release` preenchido e coerente com a coluna (`em produção` em `Done` com `Versões da release`; `preparando`, `aguardando confirmação`, `publicando`, `falhou`, `rollback` em `In Progress`; `revertida`, `cancelada`, `nada a publicar` em `Canceled`), sem `Bloqueio`/`Parado` | Fase desconhecida, coluna incoerente, fase `em produção` sem versões |
+
+Detalhes que importam:
+
+- Papel sem `conferirDesfecho` (qa, curador, jira, sentinela, pentest, revisor-prs) termina com código 0 sem conferência. Mas agentes ainda gravam campos que outras regras do Maestro leem.
+- Se a API do It's a Plan não responde na conferência: exit 8 ("não foi possível conferir o desfecho").
+- Bloqueio por `decisão humana` sem `Pergunta` ou com `Opções` fora de 2 a 8 linhas é só "conferência branda": nunca falha a execução, mas a guarda retoma a sessão uma vez pedindo os campos. O formato aceito é `- Rótulo — consequência` (marcadores `-`, `*`, `•`, `+`, `1.`, `1)`, `A.`, `A)`; sem marcador, cada linha não vazia é uma opção).
+- A conferência de "gravado nesta execução" compara o autor (`actorUserId` do agente) e a data (`createdAt` maior ou igual ao início) no feed de atividade, só quando o feed registra campos.
+
+### 3.4 O que faz quando o desfecho ou a saída não presta
+
+| Situação detectada | O que a guarda faz |
+|---|---|
+| Erro HTTP 5xx/429 ou mensagem de sobrecarga, rate limit, timeout, capacidade, upstream | exit 4, sem retomar |
+| HTTP 402 ou mensagem de budget/quota excedido, "payment required", "out of credits" | exit 10, sem retomar |
+| Ferramenta recusada (regra `deny`, permissão rejeitada, laço de chamadas iguais) ou erro de sessão que não é do provedor | Registra a "parada". Se o desfecho está incompleto e é a 1ª tentativa, há sessão e prazo, retoma a MESMA sessão uma vez, com nota listando a parada e o que falta |
+| Desfecho incompleto sem parada | exit 3 (sem retomar) |
+| Bloqueio de decisão humana com pergunta fora do formato | Retoma a sessão uma vez só para corrigir; nunca falha |
+| Opencode saiu com código diferente de 0 e o desfecho está completo | Devolve o código do opencode (a guarda não "perdoa") |
+| Opencode não iniciou | exit 6 |
+
+O motivo vai à linha `RESULTADO` com sufixo `(depois de retomar a sessão uma vez)` e `; a sessão parou: ...` quando houve paradas.
+
+> Exemplo: `RESULTADO NOTA-210 exit=3: desfecho incompleto (executor): entrega em Aguardando Homologação sem: Revisão 6.1, SHA revisado (depois de retomar a sessão uma vez); a sessão parou: ferramenta bash recusada (rejected permission ...)`.
+
+> QA vê: no run falho do It's a Plan, a linha acima é o campo de erro. O Maestro devolve a issue à fila ("Retomada — KEY") e mostra o motivo no histórico. Exit 4 e 10 abrem o disjuntor (seção 7).
+
+*Fonte: runner/guard/outcome.mjs:1-214; session.mjs:17-74; events.mjs:3-95; opencode-run.mjs:54-72; opcoes.mjs*
+
+### 3.5 Códigos de saída (resumo da guarda)
+
+Ver a tabela completa na seção 10.
+
+## 4. O broker de token do GitHub App
+
+O broker é um servidor HTTP no pod do dispatcher (`:8081`, Service `esteira-dispatcher`, `BROKER_URL=http://esteira-dispatcher.esteira.svc.cluster.local:8081`). Ele é o único com a chave privada do GitHub App (`GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`, lidos como arquivos de segredo). O pod do agente nunca vê a chave nem a do Jira nem a do Figma.
+
+### 4.1 Autenticação
+
+Toda rota exige `Authorization: Bearer <ESTEIRA_BROKER_TOKEN>` e `X-Esteira-Run: <runId>` (só `[A-Za-z0-9-]`, até 40). O broker relê o Secret `run-<runId>` a cada pedido (não guarda estado) e compara com tempo constante. Run inexistente e token errado dão o mesmo `401 {"error":"não autorizado"}`; cluster fora do ar dá 503. Corpo de requisição limitado a 4096 bytes.
+
+### 4.2 O que concede, por papel
+
+`POST /token` devolve `{token, expires_at}`. O token é de instalação, restrito aos repositórios e permissões gravados nas anotações do Secret, calculados pelo launch a partir do papel:
+
+| Papel | Repositórios | Permissões do token |
+|---|---|---|
+| executor, integrador (`escrita`) | só o repo da raia da issue | `contents`, `pull_requests` e `workflows`: write; `checks`, `statuses`, `actions`, `metadata`: read |
+| validador (`repo: "raia"` sem escrita) | só o repo da raia da issue | `contents`, `pull_requests`, `issues`, `checks`, `statuses`, `actions`, `metadata`: read |
+| qa, curador, jira, sentinela (`repo: "leitura"`) | repos de todas as raias ativas + a da issue + `reposExtras` do papel | `contents`, `pull_requests`, `issues`, `checks`, `statuses`, `actions`, `metadata`: read |
+| revisor-prs (`githubOrg`) | toda a instalação | read em tudo acima, mais `pull_requests: write` |
+| release (`repo: "produto"`) | repos das raias de produção do produto | `contents` e `actions`: write; `pull_requests` e `issues`: read; nunca `workflows`; nunca push de branch |
+| Maestro (modo arquivo) | repos de todas as raias ativas | `contents`, `pull_requests`, `workflows`, `actions`: write; leitura de checks e statuses |
+| Bot (modo arquivo, `--repos`) | só os listados (`prefeitura-rio/esteira`) | `contents` e `pull_requests`: write |
+
+`POST /token?escopo=contexto` devolve um token só leitura (`contents` e `metadata`: read) dos `reposContexto` do papel, usado só para os clones de contexto. Sem repos de contexto: 404. Escopo desconhecido: 400. Na raia com `contextoOrganizacao` (é o caso da `nota-carioca-v2`), o escopo cobre toda a instalação, só leitura; o git usa esse token para qualquer repositório que não é o da raia, e o repo da raia segue com o token da execução.
+
+> Atenção: o código de `token-policy.mjs` impede combinação perigosa: papel `release` com escrita ou `githubOrg` falha antes de criar o Job (erro de configuração).
+
+### 4.3 Duração e renovação
+
+A duração do token não é fixada no código: vale o `expires_at` devolvido pelo GitHub. Um comentário do cliente diz que o token do GitHub vale 1 h. O cliente do pod guarda o token em `~/.cache/esteira/github-token.json` e reusa até faltarem 5 min para expirar (margem). Cada chamada ao `gh` passa pelo wrapper `/usr/local/bin/gh`, que obtém um `GH_TOKEN` novo do broker. O git usa o helper `esteira-git-credential` (configurado em `git config --system`) para `github.com` e `git.iplan.rio` (este com `GITLAB_TOKEN` se presente). O JWT do App tem 9 min de validade. O broker repete até 2 vezes a chamada ao GitHub; em falha: 502 `o GitHub recusou o pedido de token`.
+
+> Exemplo: executor da NOTA-210 faz `git push origin nota-210-corrige-paginacao`. O git chama o helper, que pede `POST /token` com o token do run. O broker emite um token válido só para `nota-carioca-v2` com escrita. `git push origin main` seria negado antes, pela regra `deny` do opencode, e mesmo que passasse, a branch protegida seria o limite do GitHub.
+
+> QA vê: nada diretamente; o token nunca aparece em log (logs dizem `broker.token_emitido run=... repos=...`). Efeito visível: PR aberto pelo bot "esteira-iplan[bot]" (nome de commit padrão).
+
+### 4.4 Outras rotas do broker (mesma credencial)
+
+| Rota | Para quê | Quem pode |
+|---|---|---|
+| `/mcp/atlassian` | Proxy do MCP do Jira com token OAuth do Maestro (nunca chega ao pod) | papéis `jira: true` (executor, qa, jira); só as ferramentas de `jiraFerramentas` |
+| `/mcp/figma` | Proxy do MCP do Figma (sidecar `figma-mcp`, só loopback) | papéis `figma: true` (executor, validador, qa) |
+| `/figma/png` | PNG de um nó do Figma (lado maior até 2000 px, até 20 MiB, 85 s somados) | mesmos papéis do Figma |
+| `/contas/reservar`, `/contas/liberar` | Contas de staging (seção 6) | qualquer papel autenticado |
+
+Papel fora da lista recebe 403 (`broker.mcp_papel_recusado`). No Jira, o executor e o QA só leem (`searchJiraIssuesUsingJql`, `getJiraIssue`, `getAccessibleAtlassianResources`); só o papel `jira` comenta (`addOrEditJiraIssueComment`).
+
+*Fonte: runner/broker.mjs; runner/lib/token-policy.mjs:4-176; runner/lib/github-app.mjs; runner/lib/broker-client.mjs; runner/guard/git-credential.mjs; docs/contrato.md:1655-1770*
+
+## 5. Anexos e evidência da validação 6.2
+
+O comando `esteira-anexo <arquivo>...` (só no validador, por protocolo) anexa arquivos à issue da própria execução.
+
+| Item | Valor |
+|---|---|
+| Destino | `POST ${ITSAPLAN_URL}/issues/<id numérico>/attachments`, campo multipart `file`, cabeçalho `x-api-key` com a chave da execução |
+| Issue | `--issue <id numérico>` ou `ITSAPLAN_ISSUE_ID` (nunca a KEY) |
+| Tamanho | até 10 MB por arquivo; todos validados antes do primeiro envio |
+| Tipos | png, jpg/jpeg, webp, gif, zip, txt, json, html (outros: `application/octet-stream`) |
+| Prazo | 60 s por envio; um arquivo por vez; para no primeiro erro |
+| Saída | uma linha JSON por arquivo: `{"filename", "url"}` |
+| Códigos | 0 ok; 2 uso ou configuração (sem arquivo, KEY em vez de id, variável ausente); 1 arquivo recusado ou falha da API |
+
+Regras do protocolo para o validador: poucas capturas (no máximo uns 5), recortadas, PNG ou JPEG, nomes que dizem o critério (`criterio-2-lista-cursos.png`), o trace `.zip` só quando ajuda, só contas de teste, nada de CPF, senha, token ou dado pessoal na imagem. Os nomes impressos vão na linha `Evidências: <nome>, <nome>` do comentário `Validação de Staging — KEY`, logo depois das quatro primeiras linhas (`**Validação de Staging — KEY**`, `Veredito:`, `Classificação:`, `SHA:`). Sem anexo: `Evidências: nenhuma (<motivo>)`.
+
+> Atenção: a evidência nunca é requisito. Nem a guarda nem o Maestro a conferem; falha ao anexar não muda o veredito nem torna a validação `INCONCLUSIVO`. A conferência da guarda do validador cobre só `Validação 6.2`, `SHA validado` e `Classificação 6.2`. Para QA, isso significa que anexo ausente não prova que o critério não foi testado.
+
+> Exemplo: `esteira-anexo criterio-1-lista-notas.png trace.zip` imprime `{"filename":"criterio-1-lista-notas.png","url":"..."}` e `{"filename":"trace.zip","url":"..."}`; o comentário traz `Evidências: criterio-1-lista-notas.png, trace.zip`.
+
+> QA vê: na issue no It's a Plan, na lista de anexos e no comentário `Validação de Staging — KEY` (≤ 15 linhas). Veredito válido: `APROVADO`, `REPROVADO` ou `INCONCLUSIVO`.
+
+*Fonte: runner/anexo/anexo.mjs; agents/protocolo.md:279; agents/opencode/agents/validador.md:24; docs/contrato.md:1315*
+
+## 6. Contas de staging: reserva, pools e devolução
+
+Quem usa: validador, QA e pentest, antes de entrar com login em staging. O objetivo é que dois agentes nunca usem a mesma conta ao mesmo tempo (colisão de sessão, estado e bloqueio por tentativas).
+
+### 6.1 Comandos do agente
+
+| Comando | O que faz | Saída |
+|---|---|---|
+| `esteira-conta reservar "<perfil>" [--esperar <s>]` | Pede ao broker uma conta livre do perfil; repete a cada 15 s; padrão 900 s (15 min) | 0: JSON `{"conta","perfil","status":"reservada"}`; 3: ainda ocupada (JSON com `status:"ocupada"`, quem segura e `motivo`); 2: uso; 1: erro do broker |
+| `esteira-conta liberar "<conta ou perfil>"` ou `--todas` | Solta as travas do próprio run | JSON com `status:"liberada"` |
+
+O agente entra com as credenciais da conta que a reserva devolveu (a linha dessa conta no documento `Perfis de staging para homologação`), que pode não ser a de nome igual ao perfil. Uma conta por perfil por execução: reservar de novo devolve a mesma. As contas reservadas ficam em `ESTEIRA_CONTAS_ESTADO` (padrão `$HOME/.cache/esteira/contas.json`). Como a espera passa de 2 min (corte do `bash` do opencode), o protocolo manda rodar como job: `esteira-job start conta -- esteira-conta reservar "<perfil>"`, depois `esteira-job wait conta` e `esteira-job log conta`.
+
+### 6.2 Pools (`config/contas.json`)
+
+| Perfil | Contas no pool |
+|---|---|
+| Fiscal, Contribuinte, Tomador — Nota Carioca v2 | 6 cada (`Fiscal — Nota Carioca v2`, `Fiscal 2 — ...` a `Fiscal 6 — ...`); cada conta tem o seu conjunto de dados de demonstração |
+| Gestor, CRE, Unidade — SISGEN v2 | 6 cada |
+| Administrador — SISGEN v2 | 2 |
+| Perfil fora do arquivo | uma conta só, o próprio nome |
+
+Pool inválido (lista vazia, conta repetida, nome em dois pools, campo desconhecido) impede o dispatcher de subir.
+
+### 6.3 Trava, fila e prioridade (no broker)
+
+- A trava de cada conta é um Secret `lock-conta-<16 hex do sha256 do nome normalizado>` em `esteira-agentes`, com anotações `lock-conta`, `lock-run` e `issue-key`. Mesmo mecanismo de lease da trava da issue: dono = run cujo Job está ativo, mais 5 min de graça antes de o Job existir; a trava de run morto é apagada e disputada de novo.
+- Nomes são comparados normalizados: minúsculas, sem espaços repetidos, `—`, `–` e `-` iguais.
+- Fila por perfil: Secret `fila-conta-<hash do perfil>`, lista JSON `[{run, papel, desde, visto}]` gravada com concorrência otimista (até 5 tentativas, depois 503). Entrada sem consulta há mais de 60 s sai da fila.
+- Prioridade (do label `papel` do Secret do run): `validador` primeiro; depois `qa` e `pentest`; depois o resto. Entre iguais, o que chegou antes. Com k contas livres, só os k primeiros da fila recebem. Por isso a resposta pode ser 409 com `motivo: "fila"` e `aguardando: "<papel>"` mesmo com conta livre.
+- A fila é só justiça: a exclusão é a trava. Anotação ilegível vale fila vazia.
+- Respostas: 200 `{conta, perfil, run}`; 409 com quem segura (`ocupada_por`, `issue`, `desde`); 400 sem nome. `liberar` responde sempre 200 e só apaga travas do próprio run.
+
+### 6.4 Devolução
+
+Três camadas: o agente solta ao terminar com o perfil; a guarda solta o que sobrou no fim do run (`releaseLeftoverAccounts`, 2 repetições, 10 s, falha vira aviso e não muda o código de saída); e a trava de um run cujo Job terminou ou sumiu é abandonada e apagada por quem a disputar.
+
+> Atenção: se nenhuma conta liberar em 15 min (saída 3), o critério que precisa do perfil fica `INCONCLUSIVO`, com `conta <perfil> ocupada por outro agente` no comentário. O contrato registra que, em 25/11, os validadores de um trem esperavam essas contas 5 min na mediana, até 41, o que motivou os pools.
+
+> Exemplo: `esteira-conta reservar "Fiscal — Nota Carioca v2"` com as seis contas ocupadas: stderr `conta "Fiscal — Nota Carioca v2" ocupada: as 6 contas do perfil estão em uso; a reservada há mais tempo, "Fiscal 4 — Nota Carioca v2", é do run ... (issue NOTA-198) desde ...; tento de novo a cada 15 s por até 900 s`.
+
+> QA vê: no comentário da validação (`INCONCLUSIVO` por conta ocupada) e no log do broker (`broker.conta_reservada`, `broker.conta_ocupada`, `broker.conta_na_fila`, `broker.conta_liberada`), sem senha nem token.
+
+*Fonte: runner/conta/conta.mjs; runner/lib/broker-contas.mjs; fila-conta.mjs; pool-conta.mjs; runner/guard/contas.mjs; config/contas.json; docs/contrato.md:1664-1703, 293-340*
+
+## 7. Isolamento, limites e orçamento
+
+| Camada | O que é | Onde está definido |
+|---|---|---|
+| gVisor | `runtimeClassName: gvisor` em todos os papéis; o node pool gVisor dedicado (`workload=esteira-agentes`, com taint) é criado na infra | `config/papeis.json`; infra em `prefeitura-rio/infra` |
+| Usuário e capacidades | uid 1000, `runAsNonRoot`, `drop: [ALL]`, `allowPrivilegeEscalation: false`, seccomp `RuntimeDefault` | `runner/lib/jobspec.mjs:100-109` |
+| Namespace | `esteira-agentes` sem injeção do Istio (o sidecar impediria o Job de terminar) | `docs/contrato.md:1957-1960` |
+| NetworkPolicy | O namespace `esteira-agentes` tem política de saída; o pod de agente não alcança a API do Maestro; a API do Kubernetes só é liberada ao pod com o label `acesso-cluster: leitura` (validador de raia com `validacao.acesso = "cluster"`) | infra; citado em contrato e protocolo |
+| RBAC | O dispatcher só cria Jobs e Secrets em `esteira-agentes` e lê pods e logs; o pod do agente usa `esteira-agente`, sem permissões de cluster | `deploy/rbac.yaml:9-30` |
+| Permissões do opencode | `--auto` com regras `deny` | `agents/opencode/opencode.base.json` |
+| Tempo | `timeoutMin` do papel, aborto 5 min antes, `activeDeadlineSeconds` = prazo restante + 120 s | seção 1 |
+| Orçamento | uma virtual key do Bifrost com teto de gasto, outra só para o Strix | seção 7.2 |
+
+> Atenção: a NetworkPolicy e o node pool gVisor ficam em `prefeitura-rio/infra`. O Job só pede a classe `gvisor` e o node selector.
+
+### 7.1 Segredos no Job: o que chega e o que não chega
+
+Não chegam ao pod: chave privada do GitHub App, token OAuth do Jira, `FIGMA_API_KEY`. O agente só tem o token efêmero do broker, que vale só para as rotas dele.
+
+Chegam ao pod (nos arquivos do Secret e, para alguns, no ambiente do opencode): `ITSAPLAN_API_KEY`, `BIFROST_API_KEY` e os segredos do papel. A guarda os exporta ao ambiente do processo do opencode (`secrets.exported`); o token do broker não vai ao ambiente (só o caminho do arquivo `ESTEIRA_BROKER_TOKEN_FILE`).
+
+> Atenção: a frase "sem segredos no Job" é verdadeira para as credenciais de maior poder (GitHub App, Jira, Figma), mas não para a virtual key do Bifrost, a chave do It's a Plan e os segredos do papel (por exemplo, `NOTACARIOCA_ORACLE_EXPLORER_*`, `RAIA_APP_MCP_SERVER_TOKEN`). Eles existem no pod, mascarados em logs por `redact`. Para este material: quem escreve sobre segurança deve dizer "sem as credenciais do GitHub, Jira e Figma", não "sem segredos".
+
+### 7.2 Permissões negadas (`deny`) para todos os agentes
+
+`--auto` não pergunta nada; as regras vêm de `opencode.base.json`: `question`, `plan_enter`, `plan_exit` negados; escrita de `kubectl` (apply, create, delete, edit, patch, replace, scale, rollout, annotate, label, set, cordon, uncordon, drain, taint, exec); `tofu`/`terraform`/`terragrunt`/`prefrio` apply, destroy, import, state; `helm` install, upgrade, uninstall, rollback, delete; `gcloud` create, delete, update, deploy e IAM; `gcloud secrets versions add`; `bq` de escrita; `gh pr merge`, `gh repo delete`, `gh secret|variable set|delete`, `gh api ... DELETE`; `git push --force`/`-f`, `git push` sem destino, push para `main`, `master`, `staging` e `--delete`. `experimental.continue_loop_on_deny`: a negação volta ao modelo como resposta, não encerra a sessão. Papéis têm regras a mais em `papeis/<papel>.json`: o `release` só aceita `gh release create|edit|view|list` e `gh run list|view|watch|rerun`, nega `git push` e `kubectl`/`gcloud`; o `pentest` nega `itsaplan_create_issue` e semelhantes (só propõe); a `sentinela` só reinicia workload ou apaga pod com limites.
+
+### 7.3 Orçamento Bifrost e disjuntor
+
+- Todos os agentes (menos o Strix) usam a mesma virtual key `BIFROST_API_KEY`; o Strix usa `STRIX_BIFROST_API_KEY`. Cada uma tem teto de gasto no Bifrost (valores não estão no repositório).
+- O CronJob `esteira-budget` roda de hora em hora, lê o orçamento diário e mensal e abre incidente ao cruzar 80% e 95%, resolvendo quando o uso cai.
+- Erro de orçamento detectado no run (HTTP 402 ou texto `budget exceeded`, `quota exceeded`, `insufficient credit`, `payment required`, `out of credits`): a guarda sai 10; o dispatcher faz `POST /breaker {kind:"orcamento", ok:false, reason}`; o Maestro abre o disjuntor por 30 min na hora e cria item na caixa com "Liberar agora".
+- Erro de provedor (exit 4): dois seguidos abrem o disjuntor por 15 min. Sucesso (exit 0) fecha o de provedor, nunca o de orçamento.
+- Disjuntor aberto segura delegação, retomadas, acionamento de validador e todo Job novo, de todos os papéis.
+
+Limites por run: só o tempo (`timeoutMin`) e o teto de gasto da chave. Não foi encontrado, no código lido, limite de tokens por run. O único limite de tokens no código é o de retomada de sessão (350 mil de contexto). Os limites de contexto e saída dos modelos estão em `opencode.base.json` (Sonnet 5.5 e Opus 5.5: 1 milhão de contexto, 128 mil de saída).
+
+> Exemplo: Bifrost responde 402 no meio de um executor. Log: `opencode.orcamento_esgotado`. `RESULTADO NOTA-210 exit=10: orçamento do provedor esgotado — ...`. O Maestro devolve a issue à fila sem contar entre as 3 retomadas e o disjuntor `orcamento` segura novos Jobs por 30 min.
+
+> QA vê: item "Liberar agora" em `#precisa-de-voce`; alertas de 80% e 95% como incidentes; runs com `exit=10` no It's a Plan; queda geral de execuções durante a janela.
+
+*Fonte: docs/contrato.md:1488-1494, 1957-2008; runner/guard/events.mjs; runner/dispatcher/breaker.mjs; ops/budget.py; agents/opencode/opencode.base.json; agents/opencode/papeis/*.json*
+
+## 8. Imagens e deploy
+
+### 8.1 Imagens (`images/*`)
+
+| Imagem | Usada por | O que instala (em geral) |
+|---|---|---|
+| `esteira-runner` | Dispatcher, sidecar do Maestro (`broker.mjs --arquivo`), sidecar `figma-mcp` | Node 22 slim; `@itsaplan/runner` 0.8.0 e `figma-developer-mcp` 0.13.2 por lockfile; `CMD node /app/runner/dispatcher/entrypoint.mjs`, uid 1000 |
+| `esteira-agente` | Jobs de todos os papéis exceto pentest | Debian bookworm slim; Node 22, pnpm, Bun, Go, uv, git, ripgrep, jq, python3, `gh` (com wrapper), `kubectl`, OpenTofu, gcloud e bq, Playwright e Chromium; `opencode` 1.19.4 e plugin `oh-my-openagent` 5.1.48 já no cache (nada é instalado na execução); `runner/`, `agents/` e `config/` embutidos; comandos `esteira-guarda`, `esteira-job`, `esteira-release-plano`, `esteira-anexo`, `esteira-conta`, `esteira-incidentes`, `esteira-figma`, `esteira-token`, `esteira-git-credential`; `ENTRYPOINT esteira-guarda`; não há Docker |
+| `esteira-pentest` | Papel `pentest` | A do agente mais Strix 1.7.0, Caido e ferramentas ofensivas (nuclei, ffuf, katana, httpx, subfinder, naabu, gitleaks, trivy), semgrep e sqlmap |
+| `esteira-maestro` | Maestro e CronJobs de ops | Python 3.12, git, `gh`, tini |
+| `esteira-bot` | Bot do Discord | Python 3.12 com discord.py |
+| `esteira-terraform` | Job de plano e aplicação do `prefeitura-rio/infra` | OpenTofu, Terragrunt, sops, Python |
+
+Cada Dockerfile termina num teste de fumaça (`RUN ... --ajuda`, versões das ferramentas, e a guarda com papel inválido, que deve sair 2). O build falha se o plugin do opencode em `opencode.base.json` ou `papeis/*.json` não for exatamente `oh-my-openagent@<versão da imagem>`. Imagens com tag `sha-<12 hex>` do commit.
+
+### 8.2 Manifests (`deploy/`)
+
+| Arquivo | Componente | Detalhes |
+|---|---|---|
+| `dispatcher.yaml` | `esteira-dispatcher` | 1 réplica, estratégia `Recreate`; contêiner `dispatcher` (250m/1Gi pedido, 2/3Gi limite) e sidecar `figma-mcp` (loopback 3333, 20m/96Mi pedido, 500m/384Mi limite); rootfs somente leitura; probes em `/healthz` |
+| `maestro.yaml` | Maestro | StatefulSet 1 réplica, SQLite com Litestream replicando para o GCS |
+| `bot.yaml` | Bot Discord | Deployment |
+| `cronjobs.yaml` | `esteira-itsaplan-sync` (a cada 15 min), `esteira-budget` (de hora em hora), `esteira-relatorio` (09:05) | SA `esteira-ops`; fuso de São Paulo; `concurrencyPolicy: Forbid`; cada um com `activeDeadlineSeconds` menor que o intervalo |
+| `rbac.yaml` | Roles e RoleBindings | dispatcher (jobs, pods, logs, secrets, events em `esteira-agentes`); `esteira-leitura` (Maestro e ops leem Jobs e Pods); bot; Maestro (itsaplan, argocd, Flux, diagnóstico em `nota-carioca-staging` e `sisgen-staging`, terraform) |
+| `itsaplan.yaml` | It's a Plan (HelmRelease) | Tag fixada, atualizada pelo Maestro, não pelo Renovate |
+| `kustomization.yaml`, `versao.env`, `renderizar.sh`, `gerar-config.sh`, `validar.sh` | Montagem | `versao.env` guarda as imagens e `ESTEIRA_CONFIG_SHA`, reescritas pelo CI |
+
+Config: o ConfigMap `esteira-config` leva todo `config/` (chave = caminho com `/` trocado por `__`), nos namespaces `esteira` e `esteira-agentes`. Um hash do conteúdo vira a anotação `checksum/config` dos pods, então mudar `config/` recria o dispatcher mesmo com a mesma imagem. Arquivo novo em `config/` exige `just config-deploy` (o CI confere).
+
+### 8.3 Fluxo de publicação
+
+1. Merge na `main` → CI faz build e smoke das imagens → `deploy/renderizar.sh sha-<12 hex>` fixa as tags, grava `versao.env` e renderiza `kustomize build --load-restrictor LoadRestrictionsNone deploy`. Falha fechada: nenhuma imagem com tag `:dev` pode sair.
+2. O render é publicado como artefato OCI `oci://ghcr.io/prefeitura-rio/esteira-deploy:main` (e `:sha-...`).
+3. O Flux (fonte definida na infra) segue a tag `main` e aplica, substituindo `${ESTEIRA_DOMINIO}`, `${BUCKET_ESTADO}`, `${BUCKET_SESSOES}` e opcionais pelo ConfigMap `esteira-infra`.
+4. O Job novo usa a imagem nova; Jobs em andamento terminam na versão antiga. Reverter é reverter o commit.
+5. Renovate: abre PR para versões fixadas (ARG dos Dockerfiles, `ferramentas.env`, workflows, `justfile`). Minor, patch e digest entram sozinhos na janela das 03:00 às 05:00 (America/Sao_Paulo); major nunca entra sozinho. `opencode` e `oh-my-openagent` sobem juntos. O It's a Plan fica de fora (o Maestro o atualiza, com drenagem).
+
+> Exemplo: PR do Renovate "opencode e oh-my-openagent" é mergeado às 03:20; o CI publica `sha-ab12cd34ef56`; às 03:25 o Flux aplica e o dispatcher reinicia (Recreate). O executor que começou às 02:50 segue na versão antiga; o que começar às 03:30 já grava no campo `Guarda` a versão nova.
+
+> QA vê: o campo `Guarda` da issue mostra a versão (`sha-...`) da guarda de cada execução. Relatório diário `esteira-relatorio` (09:05) lista versões em execução, Jobs e runs das últimas 24 h, lead time e gasto.
+
+*Fonte: images/*/Dockerfile; deploy/*.yaml; deploy/renderizar.sh; renovate.json; docs/contrato.md:2006-2008, 2012-2016*
+
+## 9. Variáveis de ambiente (nomes e função)
+
+### 9.1 Dispatcher e broker (pod `esteira-dispatcher`)
+
+| Variável | Função | De onde vem |
+|---|---|---|
+| `ITSAPLAN_URL`, `ITSAPLAN_WEB_URL` | API e links web do It's a Plan | `dispatcher.yaml` |
+| `MAESTRO_URL` | API do Maestro (`/drain`, `/breaker`, `/jira/token`) | `dispatcher.yaml` |
+| `BROKER_URL` | URL do broker, repassada aos Jobs | `dispatcher.yaml` |
+| `ESTEIRA_CONFIG_DIR`, `ESTEIRA_SEGREDOS_DIR` | Pastas de config (`/etc/esteira/config`) e segredos (`/etc/esteira/segredos`) | `dispatcher.yaml` |
+| `ESTEIRA_AGENTE_IMAGEM`, `ESTEIRA_PENTEST_IMAGEM`, `ESTEIRA_VERSAO` | Imagens e versão do Job | ConfigMap `esteira-versao` (de `versao.env`) |
+| `BUCKET_SESSOES` | Bucket GCS das sessões | `esteira-infra` por substituição |
+| `AGENTES_NAMESPACE` | Namespace dos Jobs (`esteira-agentes`) | `dispatcher.yaml` |
+| `LOCAL_TZ` | Fuso (`America/Sao_Paulo`) | `dispatcher.yaml` |
+| `ESTEIRA_HEALTH_PORT`, `ESTEIRA_BROKER_PORT` | Portas (8080, 8081) | padrão no código |
+| `ITSAPLAN_RUNNER_CONFIG` | Arquivo (0600) com a config do runner | gerado por `entrypoint.mjs` |
+| `ESTEIRA_GATE_POLL_MS`, `ESTEIRA_FOLLOW_POLL_MS` | Intervalos dos portões (15 s) e do log (2 s) | padrão no código; só para testes |
+| `FIGMA_MCP_URL`, `FIGMA_API_URL`, `GITHUB_API_URL` | Destinos alternativos | opcionais |
+| `ESTEIRA_K8S_API`, `ESTEIRA_K8S_TOKEN_FILE`, `ESTEIRA_K8S_CA_FILE` | Acesso ao API server fora do cluster | opcionais |
+
+### 9.2 Segredos montados em `/etc/esteira/segredos` (nomes)
+
+`ITSAPLAN_AGENT_KEYS`, `MAESTRO_API_TOKEN`, `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY`, `BIFROST_API_KEY`, `STRIX_BIFROST_API_KEY`, `BACKSTAGE_TOKEN`, `FIGMA_API_KEY` (opcional; sem ele só `/mcp/figma` e `/figma/png` respondem 503) e os segredos de papel (`NOTACARIOCA_ORACLE_*`, `RAIA_APP_MCP_SERVER_TOKEN`, `GITLAB_TOKEN`). Origem: Infisical (projeto `esteira`, ambiente `prod`), sincronizado pelo Terraform para o Secret `esteira-secrets`.
+
+### 9.3 Dentro do Job (contêiner `agente`)
+
+| Variável | Função | De onde vem |
+|---|---|---|
+| `ITSAPLAN_RUN_ID`, `ITSAPLAN_TRIGGER`, `ITSAPLAN_ISSUE`, `ITSAPLAN_ISSUE_ID`, `ITSAPLAN_URL`, `ITSAPLAN_WEB_URL` | Identidade do run e API | `agentEnv` (launch) |
+| `ESTEIRA_AGENTE`, `ESTEIRA_PAPEL` | Quem e qual papel | launch |
+| `ESTEIRA_RAIA`, `ESTEIRA_REPO` | Raia e repositório da issue | launch (ausentes sem raia) |
+| `ESTEIRA_PRODUTO`, `ESTEIRA_RELEASE_RAIA` | Produto e raia da release | launch (só `release`) |
+| `ESTEIRA_CONTEXTO_ORG` | `1` quando a raia lê a organização inteira | launch |
+| `ESTEIRA_PRAZO_MS` | Fim do prazo (epoch ms) | launch |
+| `ESTEIRA_VERSAO` | Versão da guarda | launch |
+| `BROKER_URL`, `BUCKET_SESSOES`, `LOCAL_TZ` | Broker, bucket e fuso | launch |
+| `ambiente` da raia (ex.: `NOTA_TEST_DATABASE_URL`) | Variáveis de teste da raia (nunca segredos nem as da esteira) | `config/raias.json`, vêm primeiro e não sobrescrevem as da esteira |
+| `ESTEIRA_BROKER_TOKEN_FILE` | Caminho do token do broker (`/run/esteira/run/ESTEIRA_BROKER_TOKEN`) | guarda |
+| `ESTEIRA_CONTAS_ESTADO` | Arquivo das contas reservadas | guarda |
+| `ESTEIRA_CONTEXTO` | Pasta dos repos de contexto | guarda, só se clonou |
+| `ESTEIRA_CONTEXTO_TOKEN` | Token de contexto, só para o `git clone` | guarda, só nesse processo |
+| `OPENCODE_CONFIG`, `OPENCODE_CONFIG_DIR`, `OPENCODE_DISABLE_AUTOUPDATE` | Config mesclada, diretório de agentes, sem autoatualizar | guarda |
+| `GIT_AUTHOR_*`, `GIT_COMMITTER_*` (`ESTEIRA_GIT_NAME`, `ESTEIRA_GIT_EMAIL`), `GIT_TERMINAL_PROMPT=0` | Autor dos commits (`esteira-iplan[bot]`) | guarda |
+| `ITSAPLAN_AGENT_USERNAME`, `ITSAPLAN_API_KEY`, `BIFROST_API_KEY` e segredos do papel | Credenciais do opencode | Secret `run-<runId>` |
+| `ESTEIRA_GH_CONTEXTO` | `1` faz o `gh` usar o token de leitura de contexto | agente, caso a caso |
+| `ESTEIRA_PRAZO_PARTIDA_MS`, `ESTEIRA_PRAZO_ABORTO_MS`, `ESTEIRA_TERM_WAIT_MS`, `ESTEIRA_HTTP_RETRY_MS` | Ajustes finos (15 min, 5 min, 60 s) | só testes |
+
+*Fonte: runner/lib/jobspec.mjs:182-205; runner/guard/guard.mjs:38-55; runner/guard/context.mjs:17-52; deploy/dispatcher.yaml; docs/contrato.md:1957-2008*
+
+## 10. Tabela de códigos de saída e erros
+
+### 10.1 Códigos
+
+| Código | Quem emite | Significado | O que a fila faz |
+|---|---|---|---|
+| 0 | Guarda | Desfecho válido (ou papel sem conferência) | `POST /breaker {ok:true}`; run `success` |
+| 2 | Launch ou guarda | Papel inválido (não está em `papeis.json`) | Falha de configuração; run `failed` |
+| 3 | Guarda | Desfecho incompleto: campos ou coluna do contrato não batem | Run `failed`; "retomar morta" devolve à fila (até 3 vezes, na 4ª `Parado`); validador: outro validador na hora, com item `validador-falhou:<KEY>` |
+| 4 | Guarda | Erro de provedor (5xx, 429, sobrecarga, rate limit) | `POST /breaker kind=provedor`; 2 seguidos abrem o disjuntor 15 min |
+| 6 | Launch, guarda ou follow | Falha interna: segredo ilegível ou vazio, config do opencode ausente, opencode não iniciou, Job sumiu, `ITSAPLAN_API_KEY` ausente | Run `failed`; retomada normal |
+| 7 | Launch ou guarda | Preparo falhou: clone falhou, issue sem raia, issue sem produto de release, `BIFROST_API_KEY` ausente | Run `failed`; a issue precisa ser corrigida (por exemplo, colocar na iniciativa da raia) |
+| 8 | Guarda | Não foi possível conferir o desfecho (API do It's a Plan indisponível ou papel sem conferência) | Run `failed` (falha fechada) |
+| 9 | Launch ou guarda | Prazo: restavam menos de 15 min ao começar, ou a guarda abortou 5 min antes do fim | Run `failed`; o trabalho do executor foi salvo como WIP; retomada normal |
+| 10 | Guarda | Orçamento do provedor esgotado | `POST /breaker kind=orcamento`; disjuntor 30 min; a issue volta à fila sem contar entre as 3 e nunca vira `Parado` |
+| 124 | Dispatcher (`follow`) | Job terminou `DeadlineExceeded` antes de o contêiner reportar | Run `failed` |
+| 130, 143 | Launch (130 no SIGINT, 143 no SIGTERM); guarda (143) | Interrompido; o Job pode continuar e ser adotado (launch); WIP resgatado e sessão exportada (guarda) | Run `failed`/`canceled`; nova tentativa |
+| outro | Opencode | Código do opencode, repassado | Run `failed` |
+
+> Atenção: 143 aparece em dois lugares com sentidos diferentes. No launch, "o launch recebeu SIGTERM; o Job continua e pode ser adotado". Na guarda, "o Job recebeu SIGTERM; o opencode foi encerrado; WIP salvo". Leia a mensagem depois de `exit=`.
+
+> Atenção: o contrato (§8.2) lista como códigos próprios do launch o 124, o 6, o 2 e o 7, e trata o 9 (prazo curto) à parte. No código, o 9 também é do launch (`EXIT_SHORT_DEADLINE`). Os valores conferem; só a divisão em parágrafos do contrato confunde.
+
+> QA vê: o campo de erro do run no It's a Plan e a mensagem em `#agentes`. Para saber se "foi a infra ou o agente": 4, 10, 124, 6 com "sumiu" e 143 são de infraestrutura; 3 é do agente (não entregou o contrato); 7 é da issue (faltou raia ou produto).
+
+*Fonte: runner/dispatcher/exit-codes.mjs; follow.mjs:9-27; launch-result.mjs; runner/guard/context.mjs:6-14; runner/guard/session.mjs; docs/contrato.md:1819-1822*
+
+## 11. Ferramentas que o agente tem no pod (visão rápida)
+
+| Comando | Para quê | Onde se descreve |
+|---|---|---|
+| `esteira-job start/wait/status/log/stop` | Comando longo (suíte, e2e, dev server) em segundo plano, porque o `bash` do opencode corta em ~2 min. `wait` espera até 100 s (máx. 110) e sai 0 (ok), 1 (erro) ou 75 (ainda roda). Registro em `$HOME/.esteira-jobs/<nome>/` | `runner/guard/job.sh` |
+| `esteira-conta` | Reserva de conta de staging | seção 6 |
+| `esteira-anexo` | Evidência na issue | seção 5 |
+| `esteira-figma png <url>` | PNG de um nó do Figma (grava em `/tmp/figma/...`, fora do repo) | `runner/figma/figma.mjs` |
+| `esteira-release-plano` | Plano determinístico da release (só lê; só no papel `release`) | `runner/release/*` |
+| `esteira-incidentes` | Lista incidentes abertos do `OPS` por impressão (para a sentinela não duplicar) | `runner/incidentes/incidentes.mjs` |
+| `esteira-pentest-alvo`, `esteira-strix` | Portão "sem metadados no Backstage = sem pentest" e execução do Strix | `runner/pentest/*` |
+| `esteira-token`, `esteira-git-credential`, wrapper do `gh` | Token do broker para o `gh` e o git | seção 4 |
+
+*Fonte: runner/guard/job.sh; runner/figma, release, incidentes, pentest*

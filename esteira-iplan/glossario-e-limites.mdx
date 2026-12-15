@@ -1,0 +1,28 @@
+---
+title: "Glossário"
+description: "Termos usados na documentação da esteira."
+noindex: true
+---
+
+## Glossário
+
+| Termo | Significado |
+|---|---|
+| Backlog / Todo | Colunas do quadro. Backlog é a fila de espera; Todo é pronta para delegar. |
+| Raia | Iniciativa do It's a Plan ligada a um repositório e a um perfil de CI e deploy. |
+| Tick | Ciclo do Maestro, a cada 20 segundos. |
+| Executor / integrador | Agentes que implementam a issue / que resolvem conflitos de merge. |
+| Delegar | Atribuir a issue a um executor; o dispatcher então cria o Job. |
+| Guarda | Programa dentro do Job que prepara o clone, roda o agente e confere o desfecho. |
+| Dispatcher | Serviço que recebe o run delegado e cria o Job do agente. |
+| Trem de merge | Conjunto de PRs combinados e testados juntos antes de entrar na main. |
+| Revisão 6.1 | Revisão do PR antes do merge, com SHA revisado. |
+| Validação 6.2 | Verificação da entrega no staging, depois do deploy. |
+| Devolvida antes do merge | O Maestro devolve a issue ao Todo porque o PR não está apto (CI vermelho, conflito, revisão ausente). |
+| Bloqueio / Parado | Labels que estacionam a issue em Blocked, a primeira por impedimento real, a segunda por execução interrompida. |
+| Disjuntor | Trava da esteira (30 min) quando o provedor do modelo falha; para novas delegações. |
+| Drenagem | Modo em que a esteira termina o que está em andamento e não começa nada novo. |
+| Precisa de você | Caixa de itens que só uma pessoa resolve. |
+| Domínio | Área do produto; limita quantas issues rodam ao mesmo tempo no mesmo domínio. |
+| Raia infra | Raia Terraform, com plano e aplicação em vez de merge e deploy comuns. |
+| ADN / Flux | ADN é o ambiente nacional da NFS-e (Nota Carioca); Flux é o GitOps que aplica o deploy no cluster. |

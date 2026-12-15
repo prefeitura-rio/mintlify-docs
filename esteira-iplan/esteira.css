@@ -1,0 +1,35 @@
+/* Figuras da esteira: desenho em SVG dentro da página quando há largura; lista de peças em tela estreita. As cores seguem o tema. */
+.ei-fig { margin: 1.5rem 0; container-type: inline-size; --ei-r: #b42318; --ei-p: #6d3fd1; --ei-o: #92400e; --ei-g: #15803d; --ei-bg: rgb(var(--background-light, 255 255 255)); --ei-line: color-mix(in srgb, currentColor 65%, transparent); }
+.dark .ei-fig { --ei-r: #ff8a80; --ei-p: #b9a3ff; --ei-o: #f0b273; --ei-g: #7ddc9a; --ei-bg: rgb(var(--background-dark, 14 14 16)); }
+.ei-svg { display: none; width: 100%; height: auto; margin: 0; color: inherit; font-family: inherit; }
+.ei-svg .ei-t { fill: currentColor; }
+.ei-svg text.ei-m, .ei-svg .ei-d.ei-m { fill: color-mix(in srgb, currentColor 88%, transparent); }
+.ei-svg text.ei-r, .ei-svg .ei-d.ei-r { fill: var(--ei-r); }
+.ei-svg text.ei-p, .ei-svg .ei-d.ei-p { fill: var(--ei-p); }
+.ei-svg text.ei-o, .ei-svg .ei-d.ei-o { fill: var(--ei-o); }
+.ei-svg text.ei-g, .ei-svg .ei-d.ei-g { fill: var(--ei-g); }
+.ei-svg .ei-halo { stroke: var(--ei-bg); stroke-width: 3.5px; paint-order: stroke; }
+.ei-svg .ei-b { fill: var(--ei-bg); stroke: var(--ei-line); }
+.ei-svg .ei-bred { stroke: var(--ei-r); }
+.ei-svg .ei-l { fill: none; stroke: var(--ei-line); }
+.ei-svg .ei-l.ei-r { stroke: var(--ei-r); }
+.ei-svg .ei-l.ei-p { stroke: var(--ei-p); }
+.ei-svg .ei-l.ei-g { stroke: var(--ei-g); }
+.ei-svg .ei-ax { stroke: color-mix(in srgb, currentColor 20%, transparent); }
+.ei-grid { display: flex; flex-direction: column; gap: 0.5rem; }
+.ei-box { border: 1.5px solid var(--ei-line); padding: 0.6rem 0.8rem; }
+.ei-box b { display: block; font-size: 0.95rem; }
+.ei-box > span { display: block; font-size: 0.85rem; }
+.ei-ios { margin-top: 0.4rem; }
+.ei-io { display: block; }
+.ei-io i { font-style: normal; font-weight: 600; }
+.ei-rd { color: var(--ei-r); }
+.ei-note { font-size: 0.85rem; margin-top: 0.6rem; }
+.ei-tit { margin: 0 0 0.8rem; font-size: 0.95rem; font-weight: 600; }
+.ei-lane { margin-top: 0.9rem; }
+.ei-lane b { display: block; font-size: 0.9rem; }
+.ei-lane ul { margin: 0.2rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; }
+@container (min-width: 600px) {
+  .ei-svg { display: block; }
+  .ei-grid, .ei-note, .ei-tit, .ei-lane { display: none; }
+}
