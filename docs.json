@@ -178,11 +178,6 @@
             "openapi": "https://services.staging.app.dados.rio/subpav-osa-api/openapi.json"
           },
           {
-            "group": "eAi Agent",
-            "icon": "robot",
-            "openapi": "https://services.staging.app.dados.rio/eai-agent/openapi.json"
-          },
-          {
             "group": "Registro Municipal Integrado",
             "icon": "database",
             "openapi": "https://raw.githubusercontent.com/prefeitura-rio/app-rmi/refs/heads/main/docs/openapi-v3.json"
