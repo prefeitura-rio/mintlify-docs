@@ -88,6 +88,7 @@
             "icon": "lock-open",
             "pages": [
               "data-lake/acesso-aos-dados/bigquery",
+              "data-lake/acesso-aos-dados/tailscale-datalake",
               "data-lake/acesso-aos-dados/solicitacao-acesso-interno",
               "data-lake/acesso-aos-dados/solicitacao-acesso-externo",
               "data-lake/acesso-aos-dados/solicitacao-acesso-api"

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 420" width="760" height="420" role="img" aria-labelledby="t d">
+  <title id="t">Ilustração: menu do Tailscale no macOS</title>
+  <desc id="d">Barra de menus do macOS com o ícone do Tailscale. O menu aberto mostra a opção Exit Nodes e, dentro dela, o exit node do Tailscale.</desc>
+  <style>
+    text{font-family:"DM Sans","Helvetica Neue",Arial,sans-serif;fill:#1F2430;font-size:16px}
+    .peq{font-size:13px;fill:#6B7280}
+    .sel{fill:#3F38AC}
+    .selt{fill:#FFFFFF;font-weight:700}
+  </style>
+  <rect width="760" height="420" rx="16" fill="#E9ECF5"/>
+  <rect x="0" y="0" width="760" height="34" rx="16" fill="#FFFFFF"/>
+  <rect x="0" y="18" width="760" height="16" fill="#FFFFFF"/>
+  <text x="20" y="23" style="font-weight:700">Menu</text>
+  <circle cx="560" cy="17" r="5" fill="#9AA0B2"/><circle cx="574" cy="17" r="5" fill="#9AA0B2"/><circle cx="588" cy="17" r="5" fill="#9AA0B2"/>
+  <rect x="608" y="5" width="34" height="24" rx="6" fill="#3F38AC"/>
+  <g fill="#fff"><circle cx="619" cy="12" r="2.4"/><circle cx="625" cy="12" r="2.4"/><circle cx="631" cy="12" r="2.4"/><circle cx="619" cy="18" r="2.4"/><circle cx="625" cy="18" r="2.4" opacity=".4"/><circle cx="631" cy="18" r="2.4"/><circle cx="619" cy="24" r="2.4" opacity=".4"/><circle cx="625" cy="24" r="2.4"/><circle cx="631" cy="24" r="2.4" opacity=".4"/></g>
+  <text x="660" y="23">12:30</text>
+  <circle cx="625" cy="48" r="0" />
+  <text x="470" y="62" class="peq">① clique no ícone do Tailscale</text>
+
+  <rect x="400" y="70" width="240" height="190" rx="10" fill="#FFFFFF" stroke="#C9CEDC" stroke-width="1.5"/>
+  <text x="418" y="98">Connected</text>
+  <line x1="410" y1="110" x2="630" y2="110" stroke="#E3E6EF"/>
+  <text x="418" y="136">This Device</text>
+  <text x="418" y="166">Network Devices</text>
+  <rect x="404" y="182" width="232" height="30" rx="6" class="sel"/>
+  <text x="418" y="203" class="selt">Exit Nodes</text>
+  <text x="612" y="203" class="selt">›</text>
+  <text x="418" y="238">Settings</text>
+  <text x="440" y="296" class="peq" style="text-anchor:end" transform="translate(150 0)">② abra “Exit Nodes”</text>
+
+  <rect x="640" y="176" width="100" height="0" fill="none"/>
+  <rect x="180" y="182" width="215" height="118" rx="10" fill="#FFFFFF" stroke="#C9CEDC" stroke-width="1.5"/>
+  <text x="196" y="208" class="peq">Nenhum</text>
+  <rect x="184" y="220" width="207" height="30" rx="6" class="sel"/>
+  <text x="196" y="241" class="selt" style="font-size:14px">rj-tailscale-exit-a</text>
+  <text x="196" y="274" style="font-size:14px">rj-tailscale-exit-b</text>
+  <text x="20" y="338" class="peq">③ escolha um dos exit nodes rj-tailscale-exit-…</text>
+  <text x="20" y="360" class="peq">Depois de escolher, o exit node aparece marcado no menu.</text>
+  <text x="20" y="396" class="peq">Ilustração simplificada, feita para este guia. A tela real pode ser um pouco diferente.</text>
+</svg>

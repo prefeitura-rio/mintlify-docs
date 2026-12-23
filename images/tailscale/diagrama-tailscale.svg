@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 460" width="960" height="460" role="img" aria-labelledby="t d">
+  <title id="t">Com o Tailscale ligado, o acesso ao BigQuery e ao Cloud Storage é liberado; sem o Tailscale, é bloqueado</title>
+  <desc id="d">Ilustração: seu computador passa pelo exit node do Tailscale e chega ao Google Cloud. Sem o Tailscale, o acesso é bloqueado.</desc>
+  <defs>
+    <marker id="seta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#3F38AC"/></marker>
+    <marker id="setaR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#C0392B"/></marker>
+  </defs>
+  <style>
+    text{font-family:"DM Sans","Helvetica Neue",Arial,sans-serif;fill:#1F2430}
+    .tit{font-size:20px;font-weight:700}
+    .box{fill:#fff;stroke:#3F38AC;stroke-width:2.5}
+    .boxg{fill:#F3F7FF;stroke:#42B9EB;stroke-width:2.5}
+    .lbl{font-size:18px;font-weight:700;text-anchor:middle}
+    .sub{font-size:14px;text-anchor:middle;fill:#4A5060}
+    .ok{font-size:15px;font-weight:700;fill:#1E8449;text-anchor:middle}
+    .no{font-size:15px;font-weight:700;fill:#C0392B;text-anchor:middle}
+    .nota{font-size:13px;fill:#6B7280}
+  </style>
+  <rect width="960" height="460" rx="16" fill="#FFFFFF"/>
+
+  <text x="30" y="40" class="tit">Com o Tailscale ligado</text>
+  <rect x="30" y="60" width="240" height="110" rx="14" class="box"/>
+  <rect x="90" y="75" width="120" height="48" rx="6" fill="#EEF0F8" stroke="#3F38AC" stroke-width="2"/>
+  <rect x="70" y="127" width="160" height="12" rx="4" fill="#3F38AC"/>
+  <text x="150" y="159" class="lbl">Seu computador</text>
+
+  <line x1="275" y1="115" x2="365" y2="115" stroke="#3F38AC" stroke-width="3" marker-end="url(#seta)"/>
+  <rect x="370" y="60" width="240" height="110" rx="14" class="boxg"/>
+  <text x="490" y="105" class="lbl">Tailscale</text>
+  <text x="490" y="128" class="sub">exit node</text>
+  <text x="490" y="148" class="sub">rj-tailscale-exit-a ou -b</text>
+
+  <line x1="615" y1="115" x2="705" y2="115" stroke="#3F38AC" stroke-width="3" marker-end="url(#seta)"/>
+  <rect x="710" y="60" width="220" height="110" rx="14" class="box"/>
+  <text x="820" y="105" class="lbl">Google Cloud</text>
+  <text x="820" y="128" class="sub">BigQuery e Cloud Storage</text>
+  <text x="820" y="148" class="sub">do datalake</text>
+  <text x="820" y="195" class="ok">✔ Liberado</text>
+
+  <line x1="30" y1="230" x2="930" y2="230" stroke="#D5D9E3" stroke-width="1.5" stroke-dasharray="6 6"/>
+
+  <text x="30" y="272" class="tit">Sem o Tailscale</text>
+  <rect x="30" y="292" width="240" height="110" rx="14" class="box"/>
+  <rect x="90" y="307" width="120" height="48" rx="6" fill="#EEF0F8" stroke="#3F38AC" stroke-width="2"/>
+  <rect x="70" y="359" width="160" height="12" rx="4" fill="#3F38AC"/>
+  <text x="150" y="391" class="lbl">Seu computador</text>
+
+  <line x1="275" y1="347" x2="640" y2="347" stroke="#C0392B" stroke-width="3" stroke-dasharray="10 8" marker-end="url(#setaR)"/>
+  <circle cx="490" cy="347" r="24" fill="#FDECEA" stroke="#C0392B" stroke-width="3"/>
+  <path d="M478 335 L502 359 M502 335 L478 359" stroke="#C0392B" stroke-width="4" stroke-linecap="round"/>
+  <text x="490" y="300" class="no">Direto pela internet</text>
+
+  <rect x="710" y="292" width="220" height="110" rx="14" class="box"/>
+  <text x="820" y="337" class="lbl">Google Cloud</text>
+  <text x="820" y="360" class="sub">BigQuery e Cloud Storage</text>
+  <text x="820" y="380" class="sub">do datalake</text>
+  <text x="820" y="427" class="no">✘ Bloqueado</text>
+
+  <text x="30" y="445" class="nota">Ilustração simplificada, feita para este guia.</text>
+</svg>
