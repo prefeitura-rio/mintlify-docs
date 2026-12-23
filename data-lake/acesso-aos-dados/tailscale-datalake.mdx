@@ -292,7 +292,7 @@ Este guia é para **pessoas** usando o próprio computador. Servidores, tarefas 
     Não. Ligue quando for usar o BigQuery ou o Cloud Storage do datalake e desligue depois. Só lembre que, com ele desligado, essas chamadas são bloqueadas.
   </Accordion>
 
-  <Accordion title="Já uso outra VPN da Prefeitura; serve?">
+  <Accordion title="Já uso outra VPN; serve?">
     Não. Só o exit node do Tailscale é aceito. Outras VPNs não dão acesso ao BigQuery e ao Cloud Storage do datalake.
 
     Os dois ligados ao mesmo tempo normalmente não funcionam. Segundo a documentação do Tailscale, um exit node convive com **uma** VPN por vez, e muitas VPNs bloqueiam o tráfego do Tailscale. Desligue a outra VPN enquanto usar o Tailscale. Se precisar das duas, fale com a equipe de infraestrutura do IPLAN.
