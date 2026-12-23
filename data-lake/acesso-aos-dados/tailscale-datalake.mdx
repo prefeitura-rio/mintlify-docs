@@ -1,0 +1,328 @@
+---
+title: Acesso ao datalake com o Tailscale
+description: Guia passo a passo para usar BigQuery e Cloud Storage do datalake com o exit node do Tailscale ligado
+icon: "shield-halved"
+---
+
+Este guia mostra como ligar o **Tailscale** para continuar usando o **BigQuery** e o **Cloud Storage** nos projetos do datalake. Não precisa ser pessoa técnica: basta seguir os passos do seu sistema (Windows, macOS ou Linux).
+
+## O que mudou e por quê
+
+Os dados do datalake são protegidos por um perímetro de segurança do Google Cloud. Esse perímetro só aceita chamadas que chegam **pelo exit node do Tailscale**. Chamadas feitas direto da sua casa, do seu escritório ou de outra rede são bloqueadas.
+
+O exit node é um computador na nuvem da Prefeitura por onde a sua internet passa quando você liga o Tailscale. Do ponto de vista do Google, a sua chamada vem de um endereço conhecido e autorizado.
+
+Isso vale para a sua **conta Google pessoal** (por exemplo, no console do BigQuery) e para **contas de serviço pessoais** (como `dbt-<seu-nome>`).
+
+O Tailscale é uma VPN própria para este acesso. Não é a mesma VPN que você talvez já use para outros sistemas.
+
+![Diagrama: com o Tailscale ligado, o computador passa pelo exit node e chega ao BigQuery e ao Cloud Storage; sem o Tailscale, o acesso é bloqueado](/images/tailscale/diagrama-tailscale.svg)
+
+<Note>
+  O bloqueio vai chegando aos projetos do datalake aos poucos, até janeiro de 2027. Se hoje o seu acesso ainda funciona sem o Tailscale, ele pode parar a qualquer momento. Vale deixar tudo pronto desde já.
+</Note>
+
+## Antes de começar
+
+Você precisa de duas coisas:
+
+1. **Estar na rede Tailscale da Prefeitura.** Abra o aplicativo do Tailscale. Ele deve mostrar que está conectado e exibir a sua conta. No Linux, rode `tailscale status`: a lista deve mostrar outras máquinas.
+2. **Ter a liberação para usar o exit node.** Ela é feita pela equipe de infraestrutura do IPLAN. Se a lista de exit nodes no aplicativo estiver vazia, é essa liberação que falta.
+
+Se você não está na rede Tailscale, ou o exit node não aparece para você, fale com a equipe de infraestrutura do IPLAN.
+
+<Tip>
+  Use sempre a mesma conta com a qual você entrou no Tailscale. Se o aplicativo pedir login, ele abre o navegador e você escolhe essa conta.
+</Tip>
+
+## Passo a passo por sistema
+
+Os exit nodes do Tailscale que você deve usar se chamam **`rj-tailscale-exit-a`** e **`rj-tailscale-exit-b`**. Os dois funcionam. Escolha qualquer um.
+
+<Tabs>
+  <Tab title="Windows">
+    <Steps>
+      <Step title="Abra o Tailscale">
+        Clique no ícone do Tailscale perto do relógio, no canto da tela. Se não estiver visível, clique na seta `^` para mostrar os ícones escondidos.
+      </Step>
+      <Step title="Abra a lista de exit nodes">
+        No menu, clique em **Use exit node**.
+      </Step>
+      <Step title="Escolha o exit node">
+        Clique em **`rj-tailscale-exit-a`** (ou `rj-tailscale-exit-b`).
+      </Step>
+      <Step title="Confira que está ligado">
+        Abra o menu de novo. O exit node escolhido aparece marcado em **Use exit node**.
+      </Step>
+    </Steps>
+
+    ![Ilustração: ícone do Tailscale na barra de tarefas do Windows, opção Use exit node e escolha do exit node rj-tailscale-exit-a](/images/tailscale/menu-windows.svg)
+
+    Para desligar, abra **Use exit node** e escolha **None**.
+  </Tab>
+  <Tab title="macOS">
+    <Steps>
+      <Step title="Abra o Tailscale">
+        Clique no ícone do Tailscale na barra de menus, no alto da tela.
+      </Step>
+      <Step title="Abra a lista de exit nodes">
+        No menu, clique em **Exit Nodes**. Em versões antigas do aplicativo, o nome é **Use exit node**.
+      </Step>
+      <Step title="Escolha o exit node">
+        Clique em **`rj-tailscale-exit-a`** (ou `rj-tailscale-exit-b`).
+      </Step>
+      <Step title="Confira que está ligado">
+        Abra o menu de novo. O exit node escolhido aparece marcado em **Exit Nodes**.
+      </Step>
+    </Steps>
+
+    ![Ilustração: ícone do Tailscale na barra de menus do macOS, opção Exit Nodes e escolha do exit node rj-tailscale-exit-a](/images/tailscale/menu-macos.svg)
+
+    Para desligar, abra **Exit Nodes** e escolha **None** (ou "Nenhum").
+  </Tab>
+  <Tab title="Linux">
+    <Steps>
+      <Step title="Veja os nomes disponíveis">
+        ```bash
+        tailscale status
+        ```
+        A lista mostra as máquinas da rede. Procure `rj-tailscale-exit-a` e `rj-tailscale-exit-b`.
+      </Step>
+      <Step title="Ligue o exit node">
+        ```bash
+        sudo tailscale set --exit-node=rj-tailscale-exit-a
+        ```
+        Se o nome não for aceito, use o endereço do Tailscale (`100.x.y.z`) que aparece ao lado dele no `tailscale status`.
+      </Step>
+      <Step title="Confira que está ligado">
+        ```bash
+        tailscale status
+        ```
+        A linha do exit node indica que ele está em uso.
+      </Step>
+    </Steps>
+
+    Para desligar:
+
+    ```bash
+    sudo tailscale set --exit-node=
+    ```
+
+    <Note>
+      Prefira `tailscale set`: ele muda só o exit node e preserva o resto da sua configuração. O comando `tailscale up --exit-node=...` também funciona, mas exige repetir todas as outras opções que você já usa.
+    </Note>
+  </Tab>
+</Tabs>
+
+### Acesso à rede local (opcional)
+
+Com o exit node ligado, **toda** a sua internet passa por ele. Isso inclui conversas com equipamentos da sua própria rede, como impressora, NAS ou outros computadores da casa ou do escritório.
+
+Se você precisa deles ao mesmo tempo, ligue a opção de acesso à rede local:
+
+- **Windows:** em **Use exit node**, marque **Allow local network access**.
+- **macOS:** em **Exit Nodes**, marque **Allow Local Network Access**.
+- **Linux:** acrescente `--exit-node-allow-lan-access=true` ao comando:
+
+  ```bash
+  sudo tailscale set --exit-node=rj-tailscale-exit-a --exit-node-allow-lan-access=true
+  ```
+
+A opção não tira o resto da sua internet do exit node. Ela só abre uma exceção para a rede local. Ligue apenas em redes em que você confia, como a sua casa.
+
+## Como conferir que está funcionando
+
+Faça os três testes, nesta ordem.
+
+<Steps>
+  <Step title="Olhe o aplicativo">
+    O exit node `rj-tailscale-exit-a` ou `rj-tailscale-exit-b` aparece marcado no menu do Tailscale.
+  </Step>
+  <Step title="Veja o seu endereço na internet">
+    Abra um site que mostra o seu IP público, como [whatismyip.com](https://www.whatismyip.com). Com o exit node ligado, o endereço é **diferente** do que aparece quando ele está desligado.
+  </Step>
+  <Step title="Faça uma consulta no BigQuery">
+    Abra o [console do BigQuery](https://console.cloud.google.com/bigquery) e rode uma consulta simples numa tabela do datalake que você já tem permissão para ver:
+
+    ```sql
+    SELECT *
+    FROM `seu-projeto.seu_dataset.sua_tabela`
+    LIMIT 10
+    ```
+
+    No terminal, o equivalente é:
+
+    ```bash
+    bq query --use_legacy_sql=false 'SELECT * FROM `seu-projeto.seu_dataset.sua_tabela` LIMIT 10'
+    ```
+
+    Se as linhas aparecem, está tudo certo. Para o Cloud Storage, teste listando um bucket seu:
+
+    ```bash
+    gcloud storage ls gs://seu-bucket
+    ```
+  </Step>
+</Steps>
+
+Para mais detalhes de uso do BigQuery, veja [Uso do BigQuery](/data-lake/acesso-aos-dados/bigquery).
+
+## Usando contas de serviço com o Tailscale ligado
+
+A regra é a mesma para a sua conta pessoal e para contas de serviço pessoais (como `dbt-<seu-nome>`): **o exit node do Tailscale precisa estar ligado** quando o comando ou programa for executado. Sem ele, você recebe um erro de bloqueio (veja [Erros comuns](#erros-comuns-e-o-que-fazer)).
+
+<Warning>
+  O arquivo de chave de uma conta de serviço é como uma senha. **Nunca** envie por e-mail ou chat e **nunca** coloque em um repositório Git. Guarde fora da pasta do projeto ou inclua o arquivo no `.gitignore`. Se achar que a chave vazou, avise a equipe de infraestrutura do IPLAN.
+</Warning>
+
+### Opção recomendada: usar a sua própria identidade
+
+Quando for possível, entre com o seu próprio login Google em vez de usar o arquivo de chave. Não há arquivo para guardar, e nada para vazar.
+
+```bash
+gcloud auth login
+gcloud auth application-default login
+```
+
+O primeiro comando serve para o `gcloud` e o `bq`. O segundo serve para programas em Python e outras ferramentas que usam as credenciais padrão do Google. Os dois abrem o navegador para você entrar com a sua conta.
+
+No dbt, use o método `oauth` no `profiles.yml`:
+
+```yaml
+meu_projeto:
+  target: dev
+  outputs:
+    dev:
+      type: bigquery
+      method: oauth
+      project: seu-projeto
+      dataset: seu_dataset
+```
+
+Lembre que a sua conta pessoal pode ter menos permissões do que a conta `dbt-<seu-nome>`. Se faltar permissão, o erro é de **permissão**, não de bloqueio. Nesse caso, fale com a equipe responsável pelo projeto.
+
+### Quando você precisa usar o arquivo de chave
+
+Com o Tailscale ligado, use a chave como já fazia:
+
+<Tabs>
+  <Tab title="gcloud e bq">
+    ```bash
+    gcloud auth activate-service-account --key-file=/caminho/para/chave.json
+    ```
+  </Tab>
+  <Tab title="Python">
+    ```bash
+    export GOOGLE_APPLICATION_CREDENTIALS=/caminho/para/chave.json
+    ```
+    No Windows (PowerShell):
+
+    ```powershell
+    $env:GOOGLE_APPLICATION_CREDENTIALS = "C:\caminho\para\chave.json"
+    ```
+  </Tab>
+  <Tab title="dbt">
+    ```yaml
+    meu_projeto:
+      target: dev
+      outputs:
+        dev:
+          type: bigquery
+          method: service-account
+          keyfile: /caminho/para/chave.json
+          project: seu-projeto
+          dataset: seu_dataset
+    ```
+  </Tab>
+</Tabs>
+
+Nada muda no seu código. Só garanta que o exit node está ligado antes de rodar. Veja também a [instalação do dbt](/data-lake/dbt/instalacao-dbt).
+
+## Erros comuns e o que fazer
+
+### "Request is prohibited by organization's policy"
+
+É a mensagem do bloqueio. Ela aparece de formas um pouco diferentes:
+
+- No console do Google Cloud: `Request is prohibited by organization's policy. vpcServiceControlsUniqueIdentifier: ...`
+- No `bq`: `VPC Service Controls: Request is prohibited by organization's policy. Operation ID: ...`
+- No `gcloud storage` e em programas: `403 Request violates VPC Service Controls.`
+
+**O que fazer:**
+
+1. Confira se o exit node está ligado (veja [Como conferir](#como-conferir-que-está-funcionando)).
+2. Tente de novo.
+3. Se o erro continuar com o exit node ligado, fale com a equipe de infraestrutura do IPLAN. Envie a mensagem completa, com o código `vpcServiceControlsUniqueIdentifier` ou o `Operation ID`, o horário e a conta que você usou.
+
+<Note>
+  Um erro de **permissão** (como `Access Denied` ou `Permission ... denied`) é outro problema. Ele não tem relação com o Tailscale. Peça a permissão à equipe responsável pelo projeto.
+</Note>
+
+### O exit node não aparece na lista
+
+- Falta a liberação para usar o exit node. Peça à equipe de infraestrutura do IPLAN.
+- Feche e abra o aplicativo do Tailscale e confira se ele está conectado.
+- Confira se você está na conta certa do Tailscale.
+
+### A internet ficou lenta
+
+Com o exit node ligado, toda a sua internet dá uma volta pela nuvem antes de chegar ao destino. Pode ficar um pouco mais lenta, principalmente em videochamadas e downloads grandes. Teste o outro exit node. E desligue o Tailscale quando não estiver usando o datalake.
+
+### Esqueci de ligar
+
+Acontece com todo mundo. Ligue e repita a operação. Se o erro apareceu no meio de um trabalho longo, rode de novo do começo.
+
+### Estou na rede do escritório
+
+Redes corporativas podem bloquear a conexão do Tailscale ou deixá-la lenta. Se o exit node aparece, mas a internet não funciona depois de escolhê-lo, tente por outra rede, como o 4G do celular. Se der certo, o problema é a rede do escritório: fale com a equipe de infraestrutura do IPLAN.
+
+Sites que só abrem de dentro da rede da Prefeitura podem deixar de abrir com o exit node ligado, porque a sua internet agora sai pela nuvem. Desligue o exit node para usá-los.
+
+### Wi-Fi de casa ou internet do celular
+
+O Tailscale funciona nos dois. Em alguns provedores e redes móveis, a conexão pode ficar mais lenta ou instável. Se for o seu caso, tente trocar de rede.
+
+### Power BI, tarefas agendadas e servidores
+
+Este guia é para **pessoas** usando o próprio computador. Servidores, tarefas agendadas e o Power BI têm uma configuração própria. Se você mantém algo assim e recebeu um erro de bloqueio, fale com a equipe de infraestrutura do IPLAN. Não tente instalar o Tailscale no servidor por conta própria.
+
+## Dúvidas frequentes
+
+<AccordionGroup>
+  <Accordion title="Preciso deixar ligado o tempo todo?">
+    Não. Ligue quando for usar o BigQuery ou o Cloud Storage do datalake e desligue depois. Só lembre que, com ele desligado, essas chamadas são bloqueadas.
+  </Accordion>
+
+  <Accordion title="Já uso outra VPN da Prefeitura; serve?">
+    Não. Só o exit node do Tailscale é aceito. Outras VPNs não dão acesso ao BigQuery e ao Cloud Storage do datalake.
+
+    Os dois ligados ao mesmo tempo normalmente não funcionam. Segundo a documentação do Tailscale, um exit node convive com **uma** VPN por vez, e muitas VPNs bloqueiam o tráfego do Tailscale. Desligue a outra VPN enquanto usar o Tailscale. Se precisar das duas, fale com a equipe de infraestrutura do IPLAN.
+  </Accordion>
+
+  <Accordion title="Preciso mudar alguma coisa no meu código ou no meu dbt?">
+    Não. As credenciais, os projetos e os comandos são os mesmos. A única diferença é ligar o exit node antes.
+  </Accordion>
+
+  <Accordion title="Vale para qualquer projeto do Google Cloud?">
+    Vale para os projetos do datalake que já estão bloqueando. A lista cresce até janeiro de 2027. Projetos que não são do datalake continuam funcionando sem o Tailscale. Na dúvida, ligue o exit node.
+  </Accordion>
+
+  <Accordion title="A Prefeitura vê tudo o que eu faço na internet?">
+    Toda a sua internet passa pelo exit node enquanto ele estiver ligado, como em qualquer VPN ou proxy corporativo. Sites com `https` continuam criptografados de ponta a ponta. A infraestrutura pode registrar os destinos das conexões. Por isso, desligue o exit node quando não precisar dele e evite usá-lo para assuntos pessoais.
+  </Accordion>
+
+  <Accordion title="Posso usar no celular ou no tablet?">
+    O Tailscale tem aplicativo para Android e iOS, e a escolha do exit node fica no alto da tela. Mas o uso do BigQuery e do Cloud Storage é feito, na prática, pelo computador.
+  </Accordion>
+
+  <Accordion title="Preciso de ajuda. Com quem falo?">
+    Com a equipe de infraestrutura do IPLAN. Conte qual sistema você usa, qual conta (pessoal ou de serviço) e envie a mensagem de erro completa.
+  </Accordion>
+</AccordionGroup>
+
+## Referências
+
+- [Uso do BigQuery](/data-lake/acesso-aos-dados/bigquery)
+- [Documentação do Tailscale: usar um exit node](https://tailscale.com/docs/features/exit-nodes/use)
+- [Documentação do Tailscale: problemas com exit nodes](https://tailscale.com/docs/features/exit-nodes/troubleshooting)
+- [Documentação do Tailscale: usar junto com outras VPNs](https://tailscale.com/docs/reference/faq/other-vpns)
+- [Google Cloud: VPC Service Controls, solução de problemas](https://cloud.google.com/vpc-service-controls/docs/troubleshooting)
