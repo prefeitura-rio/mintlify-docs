@@ -114,6 +114,10 @@ Os exit nodes do Tailscale que você deve usar se chamam **`rj-tailscale-exit-a`
   </Tab>
 </Tabs>
 
+<Note>
+  Se você ainda for bloqueado com o exit node ligado, veja [Liguei o exit node e continuo bloqueado](#liguei-o-exit-node-e-continuo-bloqueado). A causa mais comum é o IPv6.
+</Note>
+
 ### Acesso à rede local (opcional)
 
 Com o exit node ligado, **toda** a sua internet passa por ele. Isso inclui conversas com equipamentos da sua própria rede, como impressora, NAS ou outros computadores da casa ou do escritório.
@@ -139,7 +143,11 @@ Faça os três testes, nesta ordem.
     O exit node `rj-tailscale-exit-a` ou `rj-tailscale-exit-b` aparece marcado no menu do Tailscale.
   </Step>
   <Step title="Veja o seu endereço na internet">
-    Abra um site que mostra o seu IP público, como [whatismyip.com](https://www.whatismyip.com). Com o exit node ligado, o endereço é **diferente** do que aparece quando ele está desligado.
+    Abra [api.ipify.org](https://api.ipify.org) no navegador. O site mostra só o seu endereço **IPv4**, no formato `123.45.67.89`. Com o exit node ligado, o endereço é **diferente** do que aparece quando ele está desligado.
+
+    No terminal, o equivalente é `curl -4 https://api.ipify.org`. No Windows, use `curl.exe -4 https://api.ipify.org`.
+
+    Esse teste só mostra o IPv4. Se a sua internet também usa IPv6, o bloqueio pode continuar mesmo com o endereço IPv4 certo. Veja [Liguei o exit node e continuo bloqueado](#liguei-o-exit-node-e-continuo-bloqueado).
   </Step>
   <Step title="Faça uma consulta no BigQuery">
     Abra o [console do BigQuery](https://console.cloud.google.com/bigquery) e rode uma consulta simples numa tabela do datalake que você já tem permissão para ver:
@@ -251,10 +259,113 @@ Nada muda no seu código. Só garanta que o exit node está ligado antes de roda
 
 1. Confira se o exit node está ligado (veja [Como conferir](#como-conferir-que-está-funcionando)).
 2. Tente de novo.
-3. Se o erro continuar com o exit node ligado, fale com a equipe de infraestrutura do IPLAN. Envie a mensagem completa, com o código `vpcServiceControlsUniqueIdentifier` ou o `Operation ID`, o horário e a conta que você usou.
+3. Se o erro continuar com o exit node ligado, veja o próximo item, [Liguei o exit node e continuo bloqueado](#liguei-o-exit-node-e-continuo-bloqueado).
+4. Se ainda assim o erro continuar, fale com a equipe de infraestrutura do IPLAN. Envie a mensagem completa, com o código `vpcServiceControlsUniqueIdentifier` ou o `Operation ID`, o horário e a conta que você usou.
 
 <Note>
   Um erro de **permissão** (como `Access Denied` ou `Permission ... denied`) é outro problema. Ele não tem relação com o Tailscale. Peça a permissão à equipe responsável pelo projeto.
+</Note>
+
+### Liguei o exit node e continuo bloqueado
+
+A causa mais provável é o **IPv6**. Veja o que isso significa:
+
+- Existem dois tipos de endereço de internet: **IPv4** (como `123.45.67.89`) e **IPv6** (mais longo, com letras e dois-pontos). Muitos provedores de casa e de celular entregam os dois.
+- O exit node do Tailscale só atende o **IPv4**. A parte da sua conexão que usa IPv6 **não passa** pelo exit node: ela sai direto da sua internet. O Google vê um endereço de fora, e o bloqueio continua, mesmo com o exit node ligado.
+
+Por enquanto, a solução é **desligar o IPv6** enquanto você usa o datalake.
+
+#### Como saber se a sua internet usa IPv6
+
+Escolha um dos testes:
+
+- **No navegador:** abra [test-ipv6.com](https://test-ipv6.com). Se aparecer um endereço IPv6 como "seu endereço IPv6 público", a sua internet usa IPv6. Se aparecer algo como "No IPv6 address detected", ela não usa.
+- **No terminal:** rode `curl -6 https://api64.ipify.org`. No Windows, use `curl.exe -6 https://api64.ipify.org`.
+  - Se aparecer um endereço com letras e dois-pontos, a sua internet usa IPv6.
+  - Se der erro ou ficar parado até estourar o tempo, ela não usa. Nesse caso o seu problema é outro: volte ao item anterior.
+
+#### Como desligar o IPv6
+
+Quase ninguém percebe diferença: sites e aplicativos continuam funcionando normalmente pelo IPv4. A mudança é reversível, e o jeito de desfazer está em cada aba.
+
+<Tabs>
+  <Tab title="Windows">
+    <Steps>
+      <Step title="Abra a lista de adaptadores de rede">
+        Aperte as teclas `Windows` + `R`, digite `ncpa.cpl` e aperte Enter. Aparece a lista das suas conexões, como **Wi-Fi** ou **Ethernet**.
+      </Step>
+      <Step title="Abra as propriedades da conexão que você usa">
+        Clique com o botão direito na conexão que está em uso (a que não está cinza) e escolha **Propriedades**.
+      </Step>
+      <Step title="Desmarque o IPv6">
+        Na lista, desmarque **Protocolo IP Versão 6 (TCP/IPv6)** e clique em **OK**.
+      </Step>
+    </Steps>
+
+    Para desfazer, repita os passos e marque a caixa de novo.
+
+    **Pelo PowerShell:** abra o PowerShell **como administrador**. Descubra o nome do adaptador na coluna `Name`:
+
+    ```powershell
+    Get-NetAdapter
+    ```
+
+    Desligue o IPv6 nele (troque `Wi-Fi` pelo nome que apareceu):
+
+    ```powershell
+    Disable-NetAdapterBinding -Name "Wi-Fi" -ComponentID ms_tcpip6
+    ```
+
+    Para ligar de novo:
+
+    ```powershell
+    Enable-NetAdapterBinding -Name "Wi-Fi" -ComponentID ms_tcpip6
+    ```
+
+    Se você usa mais de uma conexão (por exemplo, Wi-Fi e cabo), faça nas duas.
+  </Tab>
+  <Tab title="macOS">
+    Abra o aplicativo **Terminal**. Primeiro, veja o nome das suas conexões (o Mac chama de "serviços de rede"):
+
+    ```bash
+    networksetup -listallnetworkservices
+    ```
+
+    A lista traz nomes como `Wi-Fi` ou `Ethernet`. Desligue o IPv6 na conexão que você usa (troque `Wi-Fi` pelo nome certo; o comando pede a senha do Mac):
+
+    ```bash
+    sudo networksetup -setv6off "Wi-Fi"
+    ```
+
+    Para ligar de novo:
+
+    ```bash
+    sudo networksetup -setv6automatic "Wi-Fi"
+    ```
+
+    Se você usa mais de uma conexão, repita com o nome da outra.
+  </Tab>
+  <Tab title="Linux">
+    Desligue o IPv6 de todas as conexões. Isso vale só até reiniciar o computador:
+
+    ```bash
+    sudo sysctl -w net.ipv6.conf.all.disable_ipv6=1
+    ```
+
+    Para ligar de novo sem reiniciar:
+
+    ```bash
+    sudo sysctl -w net.ipv6.conf.all.disable_ipv6=0
+    ```
+
+    Se o IPv6 não voltar sozinho, desligue e ligue a conexão de rede, ou reinicie o computador.
+  </Tab>
+</Tabs>
+
+Depois de desligar, espere alguns segundos, feche e abra de novo o programa que deu erro (navegador, terminal ou dbt) e tente outra vez. Confira também o `curl -6` acima: ele deve falhar. Quando terminar de usar o datalake, você pode ligar o IPv6 de novo.
+
+<Note>
+  Por enquanto, o IPv6 precisa ficar desligado enquanto você usa o datalake.
 </Note>
 
 ### O exit node não aparece na lista
